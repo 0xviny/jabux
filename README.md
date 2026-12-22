@@ -264,9 +264,4 @@ Dentro de um componente, `{children}` já entra como HTML. `children={valor}` é
 - `{raw(...)}` não escapa nada: nunca use com texto vindo do usuário.
 - Ainda não há proteção CSRF. Os cookies saem com `SameSite=Lax`, mas sem `Secure`.
 
-## Mais
-
-- [O que falta para ser o "React da Jabu"](docs/roadmap.md)
-- [Como publicar](docs/publicar.md)
-
 Licença MIT.
