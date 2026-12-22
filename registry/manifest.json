@@ -8,6 +8,6 @@
   "repository": "https://github.com/0xviny/jabux",
   "keywords": ["web", "html", "jsx", "componentes", "htmx"],
   "versions": [
-    { "version": "0.1.0", "commit": "1123898a89e6ef114a5c1db04575761450c6b95d" }
+    { "version": "0.1.0", "commit": "c8730a3a8742b58a383ffe2848b871a4e4811aa6" }
   ]
 }
