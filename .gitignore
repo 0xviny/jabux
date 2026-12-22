@@ -1,6 +1,5 @@
 # Jabu build output and downloaded packages
 build/
-bin/
 docs/
 jabu_modules/
 node_modules/

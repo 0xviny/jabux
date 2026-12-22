@@ -1,0 +1,7 @@
+import "../src/cli": run
+
+fn main() {
+    run() catch e {
+        print(e)
+    }
+}
