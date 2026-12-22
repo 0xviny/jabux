@@ -1,0 +1,699 @@
+// Tokenização e parser dos templates JabuX.
+//
+// Duas fases, ambas ITERATIVAS (a Jabu copia listas a cada chamada, então
+// funções recursivas passando o código inteiro seriam lentas):
+//
+// 1. `tokenize` varre a região do template uma única vez com os caracteres
+//    em mãos e emite um token por lexema;
+// 2. `parse_tokens` consome os tokens com uma pilha de quadros (`Frame`)
+//    e monta o AST.
+//
+// As mensagens de erro são as mesmas do compilador Python original, para que
+// os testes continuem válidos.
+
+import "ast": Token, TokenizeResult, Node, Attr, CompileError, Read
+import "text": classify, is_ident_start, is_ident_part, is_name_part, is_space
+import "text": is_component, is_void_element, is_script_or_style
+import "text": join_range
+
+fn err(message: str, position: int): CompileError {
+    return CompileError { message: message, position: position }
+}
+
+// Lê `{...}` com strings, comentários e chaves aninhadas, devolvendo o
+// conteúdo aparado e a posição depois do `}`.
+fn read_braced(chars: [str], start: int): Read ! CompileError {
+    let total = chars.length
+    var depth = 1
+    var k = start + 1
+    let content_start = k
+    while k < total {
+        // comentário de linha
+        if chars[k] == "/" and k + 1 < total and chars[k + 1] == "/" {
+            while k < total and chars[k] != "\n" {
+                k = k + 1
+            }
+            k = k + 1
+            continue
+        }
+        // comentário de bloco
+        if chars[k] == "/" and k + 1 < total and chars[k + 1] == "*" {
+            var f = k + 2
+            var achou = false
+            while f + 1 < total {
+                if chars[f] == "*" and chars[f + 1] == "/" {
+                    achou = true
+                    break
+                }
+                f = f + 1
+            }
+            if !achou {
+                k = total
+            } else {
+                k = f + 2
+            }
+            continue
+        }
+        let c = chars[k]
+        if c == "\"" or c == "'" {
+            k = k + 1
+            var fechou = false
+            while k < total {
+                if chars[k] == "\\" {
+                    k = k + 2
+                } else if chars[k] == c {
+                    fechou = true
+                    break
+                } else {
+                    k = k + 1
+                }
+            }
+            if fechou {
+                k = k + 1
+            } else {
+                k = total
+            }
+            continue
+        }
+        if c == "\{" {
+            depth = depth + 1
+        } else if c == "}" {
+            depth = depth - 1
+            if depth == 0 {
+                let content = join_range(chars, content_start, k).trim()
+                if content == "" {
+                    return error(err("expressão de template vazia", start))
+                }
+                return Read { text: content, index: k + 1 }
+            }
+        }
+        k = k + 1
+    }
+    return error(err("expressão de template sem fechar", start))
+}
+
+// `tokenize` varre a região começando em `start` (onde há um `<`) e para
+// quando a raiz termina (profundidade das tags volta a zero) ou no fim.
+pub fn tokenize(chars: [str], start: int): TokenizeResult ! CompileError {
+    let total = chars.length
+    var tokens: [Token] = []
+    var i = start
+    var depth = 0
+    var done = false
+
+    while !done and i < total {
+        let c = chars[i]
+
+        if c == "<" {
+            // comentário HTML <!-- ... -->
+            if i + 3 < total and chars[i + 1] == "!" and chars[i + 2] == "-" and chars[i + 3] == "-" {
+                var j = i + 4
+                while j + 2 < total and !(chars[j] == "-" and chars[j + 1] == "-" and chars[j + 2] == ">") {
+                    j = j + 1
+                }
+                if j + 2 >= total {
+                    return error(err("comentário HTML sem fechar", i))
+                }
+                let fim = j + 3
+                tokens.add(Token { kind: "comment", text: join_range(chars, i, fim), position: i })
+                i = fim
+                continue
+            }
+
+            // tag de fechamento </x> ou </>
+            if i + 1 < total and chars[i + 1] == "/" {
+                var j = i + 2
+                var nome_parts: [str] = []
+                if j < total and chars[j] == ">" {
+                    j = j + 1
+                } else {
+                    if j >= total or !is_ident_start(chars[j]) {
+                        return error(err("esperado um identificador", j))
+                    }
+                    nome_parts.add(chars[j])
+                    j = j + 1
+                    while j < total and is_name_part(chars[j]) {
+                        nome_parts.add(chars[j])
+                        j = j + 1
+                    }
+                    while j < total and is_space(chars[j]) {
+                        j = j + 1
+                    }
+                    if j >= total or chars[j] != ">" {
+                        return error(err("esperado '>' depois da tag de fechamento", j))
+                    }
+                    j = j + 1
+                }
+                tokens.add(Token { kind: "close", text: nome_parts.join(""), position: i })
+                depth = depth - 1
+                i = j
+                if depth <= 0 {
+                    done = true
+                }
+                continue
+            }
+
+            // fragmento <>
+            if i + 1 < total and chars[i + 1] == ">" {
+                tokens.add(Token { kind: "open", text: "", position: i })
+                depth = depth + 1
+                i = i + 2
+                continue
+            }
+
+            // tag de abertura <nome ...>
+            var j = i + 1
+            if j >= total or !is_ident_start(chars[j]) {
+                return error(err("esperado um identificador", j))
+            }
+            var nome_parts: [str] = []
+            nome_parts.add(chars[j])
+            j = j + 1
+            while j < total and is_name_part(chars[j]) {
+                nome_parts.add(chars[j])
+                j = j + 1
+            }
+            let name = nome_parts.join("")
+
+            var attributes: [Attr] = []
+            var seen: [str] = []
+            var self_closing = false
+            var fechada = false
+
+            while !fechada {
+                while j < total and is_space(chars[j]) {
+                    j = j + 1
+                }
+                if j >= total {
+                    return error(err("tag <" + name + "> sem fechar", i))
+                }
+                if chars[j] == "/" and j + 1 < total and chars[j + 1] == ">" {
+                    self_closing = true
+                    j = j + 2
+                    fechada = true
+                } else if chars[j] == ">" {
+                    j = j + 1
+                    fechada = true
+                } else {
+                    // um atributo
+                    let attr_pos = j
+                    if !is_ident_start(chars[j]) {
+                        return error(err("esperado um identificador", attr_pos))
+                    }
+                    var aname_parts: [str] = []
+                    aname_parts.add(chars[j])
+                    j = j + 1
+                    while j < total and is_name_part(chars[j]) {
+                        aname_parts.add(chars[j])
+                        j = j + 1
+                    }
+                    let aname = aname_parts.join("")
+                    if seen.has(aname) {
+                        return error(err("atributo '" + aname + "' repetido", attr_pos))
+                    }
+                    seen.add(aname)
+                    while j < total and is_space(chars[j]) {
+                        j = j + 1
+                    }
+
+                    var value = ""
+                    var has_value = false
+                    var is_expr = false
+
+                    if j < total and chars[j] == "=" {
+                        j = j + 1
+                        while j < total and is_space(chars[j]) {
+                            j = j + 1
+                        }
+                        if j >= total {
+                            return error(err("esperado um valor para o atributo", j))
+                        }
+                        let quote = chars[j]
+                        if quote == "\"" or quote == "'" {
+                            var fim_aspa = -1
+                            var k = j + 1
+                            while k < total {
+                                if chars[k] == "\\" {
+                                    k = k + 2
+                                } else if chars[k] == quote {
+                                    fim_aspa = k
+                                    break
+                                } else {
+                                    k = k + 1
+                                }
+                            }
+                            if fim_aspa < 0 {
+                                return error(err("valor de atributo sem fechar", j))
+                            }
+                            value = join_range(chars, j + 1, fim_aspa)
+                            has_value = true
+                            j = fim_aspa + 1
+                        } else if quote == "\{" {
+                            let brace_pos = j
+                            let r = read_braced(chars, j)?
+                            let cls = classify(r.text)
+                            if cls.kind != "expr" {
+                                return error(err("\{" + r.text + "\} não pode aparecer num atributo", brace_pos))
+                            }
+                            value = cls.payload
+                            has_value = true
+                            is_expr = true
+                            j = r.index
+                        } else {
+                            return error(err("o valor do atributo precisa ser entre aspas ou `\{...\}`", j))
+                        }
+                    }
+
+                    attributes.add(Attr {
+                        name: aname,
+                        value: value,
+                        has_value: has_value,
+                        is_expr: is_expr,
+                        position: attr_pos,
+                    })
+                }
+            }
+
+            if self_closing {
+                tokens.add(Token {
+                    kind: "open",
+                    text: name,
+                    position: i,
+                    attributes: attributes,
+                    self_closing: true,
+                })
+                i = j
+                if depth == 0 {
+                    done = true
+                }
+                continue
+            }
+
+            if !is_component(name) and is_void_element(name) {
+                tokens.add(Token {
+                    kind: "open",
+                    text: name,
+                    position: i,
+                    attributes: attributes,
+                })
+                i = j
+                if depth == 0 {
+                    done = true
+                }
+                continue
+            }
+
+            if is_script_or_style(name) {
+                // corpo bruto até a tag de fechamento exata
+                let close_tag = "</" + name + ">"
+                var f = j
+                var end = -1
+                while f < total {
+                    if chars[f] == "<" {
+                        var m = 0
+                        var bateu = true
+                        while m < close_tag.length {
+                            let alvo = close_tag.slice(m, m + 1)
+                            if f + m >= total or chars[f + m] != alvo {
+                                bateu = false
+                                break
+                            }
+                            m = m + 1
+                        }
+                        if bateu {
+                            end = f + close_tag.length
+                            break
+                        }
+                    }
+                    f = f + 1
+                }
+                if end < 0 {
+                    return error(err("tag <" + name + "> sem fechar", i))
+                }
+                let body_end = end - close_tag.length
+                tokens.add(Token {
+                    kind: "open",
+                    text: name,
+                    position: i,
+                    attributes: attributes,
+                })
+                tokens.add(Token { kind: "raw", text: join_range(chars, j, body_end), position: j })
+                tokens.add(Token { kind: "close", text: name, position: body_end })
+                i = end
+                if depth == 0 {
+                    done = true
+                }
+                continue
+            }
+
+            // elemento comum: empilha
+            tokens.add(Token {
+                kind: "open",
+                text: name,
+                position: i,
+                attributes: attributes,
+            })
+            depth = depth + 1
+            i = j
+            continue
+        }
+
+        if c == "\{" {
+            let r = read_braced(chars, i)?
+            let cls = classify(r.text)
+            tokens.add(Token { kind: "brace", text: cls.payload, info: cls.kind, position: i })
+            i = r.index
+            continue
+        }
+
+        // texto comum
+        var j = i
+        while j < total and chars[j] != "<" and chars[j] != "\{" {
+            j = j + 1
+        }
+        tokens.add(Token { kind: "text", text: join_range(chars, i, j), position: i })
+        i = j
+    }
+
+    return TokenizeResult { tokens: tokens, index: i }
+}
+
+// -- parser -----------------------------------------------------------------
+
+struct Frame {
+    fkind: str = ""
+    name: str = ""
+    position: int = 0
+    attributes: [Attr] = []
+    children: [Node] = []
+    // {if}
+    condition: str = ""
+    in_else: bool = false
+    waiting_else: bool = false
+    then_children: [Node] = []
+    // {for}
+    names: str = ""
+    iterable: str = ""
+}
+
+struct ForSpec {
+    names: str = ""
+    iterable: str = ""
+}
+
+fn shown_tag(name: str): str {
+    if name == "" {
+        return "</>"
+    }
+    return "</" + name + ">"
+}
+
+// Um `{else}` / `{else if}` / `{/if}` / `{/for}` fora do lugar.
+fn stray_error(kind: str, position: int, top: Frame, has_top: bool): CompileError {
+    var label = "\{else\}"
+    if kind == "else-if" { label = "\{else if\}" }
+    if kind == "/if" { label = "\{/if\}" }
+    if kind == "/for" { label = "\{/for\}" }
+    if !has_top {
+        return err(label + " não fecha este bloco", position)
+    }
+    if top.fkind == "if" or top.fkind == "for" {
+        return err(label + " não fecha este bloco", position)
+    }
+    var owner = "<>"
+    if top.fkind == "element" {
+        owner = "<" + top.name + ">"
+    }
+    return err(label + " fecha um bloco que começou fora de " + owner, position)
+}
+
+// Valida `{for a, b in colecao}` e devolve os dois pedaços.
+fn parse_for(payload: str, position: int): ForSpec ! CompileError {
+    let p = payload.trim()
+    let chars = p.chars()
+    var j = 0
+    if j >= chars.length or !is_ident_start(chars[j]) {
+        return error(err("use `\{for item in itens\}` (ou `\{for i, item in itens\}`)", position))
+    }
+    j = j + 1
+    while j < chars.length and is_ident_part(chars[j]) {
+        j = j + 1
+    }
+    var names_end = j
+    // eventual segundo nome: `, item`
+    var k = j
+    while k < chars.length and is_space(chars[k]) {
+        k = k + 1
+    }
+    if k < chars.length and chars[k] == "," {
+        k = k + 1
+        while k < chars.length and is_space(chars[k]) {
+            k = k + 1
+        }
+        if k >= chars.length or !is_ident_start(chars[k]) {
+            return error(err("use `\{for item in itens\}` (ou `\{for i, item in itens\}`)", position))
+        }
+        k = k + 1
+        while k < chars.length and is_ident_part(chars[k]) {
+            k = k + 1
+        }
+        names_end = k
+        j = k
+    }
+    // pelo menos um espaço antes do `in`
+    if j >= chars.length or !is_space(chars[j]) {
+        return error(err("use `\{for item in itens\}` (ou `\{for i, item in itens\}`)", position))
+    }
+    while j < chars.length and is_space(chars[j]) {
+        j = j + 1
+    }
+    if j + 1 >= chars.length or chars[j] != "i" or chars[j + 1] != "n" {
+        return error(err("use `\{for item in itens\}` (ou `\{for i, item in itens\}`)", position))
+    }
+    j = j + 2
+    if j >= chars.length or !is_space(chars[j]) {
+        return error(err("use `\{for item in itens\}` (ou `\{for i, item in itens\}`)", position))
+    }
+    while j < chars.length and is_space(chars[j]) {
+        j = j + 1
+    }
+    let iterable = p.slice(j, chars.length).trim()
+    if iterable == "" {
+        return error(err("use `\{for item in itens\}` (ou `\{for i, item in itens\}`)", position))
+    }
+    return ForSpec { names: p.slice(0, names_end), iterable: iterable }
+}
+
+// Consome os tokens da região com uma pilha e devolve o nó raiz.
+pub fn parse_tokens(tokens: [Token]): Node ! CompileError {
+    var stack: [Frame] = []
+    var root: Node = Node {}
+    var has_root = false
+    var i = 0
+
+    while i < tokens.length and !has_root {
+        let tok = tokens[i]
+        i = i + 1
+        var pending: Node? = none
+
+        if tok.kind == "text" {
+            pending = Node { kind: "text", value: tok.text, position: tok.position }
+        } else if tok.kind == "comment" or tok.kind == "raw" {
+            pending = Node { kind: "raw", value: tok.text, position: tok.position }
+        } else if tok.kind == "brace" {
+            let kind = tok.info
+            if kind == "expr" {
+                pending = Node { kind: "expr", value: tok.text, position: tok.position }
+            } else if kind == "if" {
+                stack.add(Frame { fkind: "if", position: tok.position, condition: tok.text })
+            } else if kind == "for" {
+                let spec = parse_for(tok.text, tok.position)?
+                stack.add(Frame {
+                    fkind: "for",
+                    position: tok.position,
+                    names: spec.names,
+                    iterable: spec.iterable,
+                })
+            } else if kind == "else" {
+                if stack.length == 0 {
+                    return error(stray_error(kind, tok.position, Frame {}, false))
+                }
+                let topk = stack.length - 1
+                let top = stack[topk]
+                if top.fkind != "if" {
+                    return error(stray_error(kind, tok.position, top, true))
+                }
+                if stack[topk].in_else {
+                    return error(err("\{else\} não fecha este bloco", tok.position))
+                }
+                stack[topk].then_children = stack[topk].children
+                stack[topk].children = []
+                stack[topk].in_else = true
+            } else if kind == "else-if" {
+                if stack.length == 0 {
+                    return error(stray_error(kind, tok.position, Frame {}, false))
+                }
+                let topk = stack.length - 1
+                let top = stack[topk]
+                if top.fkind != "if" {
+                    return error(stray_error(kind, tok.position, top, true))
+                }
+                if stack[topk].in_else {
+                    return error(err("\{else if\} não fecha este bloco", tok.position))
+                }
+                stack[topk].waiting_else = true
+                stack.add(Frame { fkind: "if", position: tok.position, condition: tok.text })
+            } else if kind == "/if" {
+                if stack.length == 0 {
+                    return error(stray_error(kind, tok.position, Frame {}, false))
+                }
+                let topk = stack.length - 1
+                let top = stack[topk]
+                if top.fkind != "if" {
+                    return error(stray_error(kind, tok.position, top, true))
+                }
+                let f = stack.remove(topk)
+                var then_b = f.children
+                var else_b: [Node] = []
+                if f.in_else {
+                    then_b = f.then_children
+                    else_b = f.children
+                }
+                pending = Node {
+                    kind: "if",
+                    position: f.position,
+                    condition: f.condition,
+                    then_branch: then_b,
+                    else_branch: else_b,
+                    has_else: f.in_else,
+                }
+            } else if kind == "/for" {
+                if stack.length == 0 {
+                    return error(stray_error(kind, tok.position, Frame {}, false))
+                }
+                let topk = stack.length - 1
+                let top = stack[topk]
+                if top.fkind != "for" {
+                    return error(stray_error(kind, tok.position, top, true))
+                }
+                let f = stack.remove(topk)
+                pending = Node {
+                    kind: "for",
+                    position: f.position,
+                    names: f.names,
+                    iterable: f.iterable,
+                    children: f.children,
+                }
+            } else {
+                return error(err("classificação desconhecida: " + kind, tok.position))
+            }
+        } else if tok.kind == "open" {
+            if tok.text == "" {
+                stack.add(Frame { fkind: "fragment", position: tok.position })
+            } else if tok.self_closing or is_void_element(tok.text) {
+                pending = Node {
+                    kind: "element",
+                    name: tok.text,
+                    attributes: tok.attributes,
+                    self_closing: tok.self_closing,
+                    position: tok.position,
+                }
+            } else {
+                stack.add(Frame {
+                    fkind: "element",
+                    name: tok.text,
+                    position: tok.position,
+                    attributes: tok.attributes,
+                })
+            }
+        } else if tok.kind == "close" {
+            if stack.length == 0 {
+                return error(err("esperado uma tag HTML ou componente", tok.position))
+            }
+            let topk = stack.length - 1
+            let top = stack[topk]
+            if top.fkind == "if" or top.fkind == "for" {
+                var pend = "\{/if\}"
+                if top.fkind == "for" {
+                    pend = "\{/for\}"
+                }
+                return error(err("esperado " + pend + " antes de " + shown_tag(tok.text), tok.position))
+            }
+            if top.fkind == "fragment" {
+                if tok.text != "" {
+                    return error(err(
+                        "esperado </> para fechar o fragmento, encontrado " + shown_tag(tok.text),
+                        tok.position
+                    ))
+                }
+                let f = stack.remove(topk)
+                pending = Node {
+                    kind: "fragment",
+                    position: f.position,
+                    children: f.children,
+                }
+            } else {
+                if tok.text != top.name {
+                    return error(err(
+                        "esperado </" + top.name + ">, encontrado " + shown_tag(tok.text),
+                        tok.position
+                    ))
+                }
+                let f = stack.remove(topk)
+                pending = Node {
+                    kind: "element",
+                    name: f.name,
+                    attributes: f.attributes,
+                    children: f.children,
+                    position: f.position,
+                }
+            }
+        } else {
+            return error(err("token desconhecido: " + tok.kind, tok.position))
+        }
+
+        // anexa o nó pronto ao pai (com a corrente dos `else if`)
+        if let node = pending {
+            var current = node
+            var seguindo = true
+            while seguindo and !has_root {
+                if stack.length == 0 {
+                    root = current
+                    has_root = true
+                } else {
+                    let topk = stack.length - 1
+                    let top = stack[topk]
+                    if top.fkind == "if" and top.waiting_else {
+                        let f = stack.remove(topk)
+                        current = Node {
+                            kind: "if",
+                            position: f.position,
+                            condition: f.condition,
+                            then_branch: f.children,
+                            else_branch: [current],
+                            has_else: true,
+                        }
+                    } else {
+                        stack[topk].children.add(current)
+                        seguindo = false
+                    }
+                }
+            }
+        }
+    }
+
+    if !has_root {
+        if stack.length == 0 {
+            return error(err("esperado uma tag HTML ou componente", 0))
+        }
+        let top = stack[stack.length - 1]
+        if top.fkind == "if" or top.fkind == "for" {
+            return error(err("bloco `\{...\}` sem fechar", top.position))
+        }
+        if top.fkind == "fragment" {
+            return error(err("fragmento `<>` sem fechar", top.position))
+        }
+        return error(err("tag <" + top.name + "> sem fechar", top.position))
+    }
+    return root
+}

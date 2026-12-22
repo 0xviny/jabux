@@ -1,0 +1,97 @@
+import jabu/http: Request, Response, serve, get, post, html
+import jabu/env
+import "../jabux": class_if
+import "../html": Page, Card, Heading, Paragraph, Link, InputField, FormPost
+import "../htmx": hx_get_button
+
+// Componente definido no arquivo: vira a tag <Tag> nos templates.
+fn Tag(nome: str, ativo: bool): str {
+    return <span class={"tag " + class_if(ativo, "tag-ativo")}>{nome}</span>
+}
+
+// Componente que usa outro componente por dentro.
+fn Tarefa(texto: str, feita: bool): str {
+    return <li class={class_if(feita, "feito")}>
+        <Tag nome={texto} ativo={feita} />
+    </li>
+}
+
+fn home(req: Request): Response {
+    let nome = req.query.get("nome") ?? "mundo"
+    let visitante = nome == "mundo"
+    let tecnologias = ["Jabu", "JabuX", "HTMX"]
+    let conteudo = <Page title="JabuX — exemplo">
+        <Heading>Bem-vindo ao JabuX</Heading>
+        <Paragraph>Templates <code>.jabux</code> viram HTML no servidor, com escape automático de texto.</Paragraph>
+
+        {if visitante}
+            <p class="hint">Diga o seu nome: <Link href="/?nome=Ana">/?nome=Ana</Link></p>
+        {:else}
+            <p>Olá de novo, {nome}!</p>
+        {/if}
+
+        <Card titulo="Componentes com filhos">
+            <p>O conteúdo de dentro entra no parâmetro <code>children</code> do componente:</p>
+            <ul>
+                {for tecnologia in tecnologias}
+                    <Tarefa texto={tecnologia} feita={tecnologia == "JabuX"} />
+                {/for}
+            </ul>
+            <>
+                <p class="hint">Este parágrafo está num fragmento <code>&lt;&gt;</code>, sem elemento pai.</p>
+            </>
+        </Card>
+
+        <Card titulo="HTMX sem recarregar a página">
+            <div id="contador">
+                <Paragraph>Contador: 0</Paragraph>
+                {raw(hx_get_button("Aumentar", "/contador?valor=1", "#contador"))}
+            </div>
+        </Card>
+
+        <Card titulo="Formulário">
+            <FormPost action="/enviar">
+                <InputField name="email" label="E-mail" value="" />
+                <button type="submit">Enviar</button>
+            </FormPost>
+        </Card>
+    </Page>
+    return html(200, conteudo)
+}
+
+fn contador(req: Request): Response {
+    let valor = (req.query.get("valor") ?? "0").to_int() catch 0
+    let parcial = <div id="contador">
+        <Paragraph>Contador: {valor}</Paragraph>
+        {raw(hx_get_button("Aumentar", "/contador?valor={proximo(valor)}", "#contador"))}
+    </div>
+    return html(200, parcial)
+}
+
+fn enviar(req: Request): Response {
+    let agradecimento = <Page title="Enviado">
+        <Heading>Obrigado!</Heading>
+        <Paragraph>Recebemos o formulário (demonstração).</Paragraph>
+        <Link href="/">Voltar para o início</Link>
+    </Page>
+    return html(200, agradecimento)
+}
+
+fn proximo(n: int): int {
+    if n < 1000000 {
+        return n + 1
+    }
+    return 0
+}
+
+fn main() {
+    let porta = (env.get("PORT") ?? "8080").to_int() catch 8080
+    let rotas = [
+        get("/", home),
+        get("/contador", contador),
+        post("/enviar", enviar),
+    ]
+    serve(porta, rotas) catch e {
+        print("servidor parou: {e}")
+    }
+}

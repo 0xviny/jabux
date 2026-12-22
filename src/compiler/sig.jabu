@@ -1,0 +1,708 @@
+// Assinaturas de funções, linhas de `import` e o plano dos helpers de
+// escape — tudo que o gerador precisa saber sobre o arquivo e seus
+// imports. Porta fiel das funções `_function_parameters`, `_scan_imports`,
+// `_plan_escape`, `_insert_import`, `_resolve_module`,
+// `_merge_imported_functions`, `_raw_inner` e `_find_matching` do
+// compilador Python.
+
+import "ast": ImportRecord, NameRef, EscapePlan, CompileError
+import "text": clean_module_path, module_basename, import_line, is_module_name
+import "text": is_ident_start, is_ident_part, is_name_part, is_space
+import "text": join_range, skip_comment, skip_string, skip_space
+import jabu/fs
+import jabu/json
+
+fn err(message: str, position: int): CompileError {
+    return CompileError { message: message, position: position }
+}
+
+// -- correspondência de parênteses -----------------------------------------
+
+// Posição do fecho que fecha o `opening` em `start`, ou -1. Pula strings e
+// comentários, como o `_find_matching` do Python.
+pub fn find_matching(chars: [str], start: int, opening: str, closing: str): int {
+    let total = chars.length
+    var depth = 0
+    var index = start
+    while index < total {
+        let comment_end = skip_comment(chars, index)
+        if comment_end != index {
+            index = comment_end
+            continue
+        }
+        let c = chars[index]
+        if c == "\"" or c == "'" {
+            index = skip_string(chars, index)
+            continue
+        }
+        if c == opening {
+            depth = depth + 1
+        } else if c == closing {
+            depth = depth - 1
+            if depth == 0 {
+                return index
+            }
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+// -- parâmetros de função ---------------------------------------------------
+
+// Divide a lista de parâmetros (entre os parênteses) nos nomes. Cada
+// parâmetro precisa de tipo: `nome: tipo`.
+fn split_parameters(chars: [str], from: int, upto: int, fn_name: str, position: int): [str] ! CompileError {
+    // lista vazia?
+    var algum = false
+    var probe = from
+    while probe < upto {
+        let pc = skip_comment(chars, probe)
+        if pc != probe {
+            probe = pc
+            continue
+        }
+        let cc = chars[probe]
+        if cc == "\"" or cc == "'" {
+            probe = skip_string(chars, probe)
+            continue
+        }
+        if !is_space(cc) {
+            algum = true
+            break
+        }
+        probe = probe + 1
+    }
+    if !algum {
+        var empty: [str] = []
+        return empty
+    }
+
+    var values: [str] = []
+    var start = from
+    var depth_paren = 0
+    var depth_bracket = 0
+    var depth_brace = 0
+    var index = from
+    while index < upto {
+        let comment_end = skip_comment(chars, index)
+        if comment_end != index {
+            index = comment_end
+            continue
+        }
+        let c = chars[index]
+        if c == "\"" or c == "'" {
+            index = skip_string(chars, index)
+            continue
+        }
+        if c == "(" {
+            depth_paren = depth_paren + 1
+        } else if c == "[" {
+            depth_bracket = depth_bracket + 1
+        } else if c == "\{" {
+            depth_brace = depth_brace + 1
+        } else if c == ")" {
+            depth_paren = depth_paren - 1
+        } else if c == "]" {
+            depth_bracket = depth_bracket - 1
+        } else if c == "\}" {
+            depth_brace = depth_brace - 1
+        } else if c == "," and depth_paren == 0 and depth_bracket == 0 and depth_brace == 0 {
+            values.add(join_range(chars, start, index).trim())
+            start = index + 1
+        }
+        index = index + 1
+    }
+    values.add(join_range(chars, start, upto).trim())
+
+    var names: [str] = []
+    for value in values {
+        let vchars = value.chars()
+        var k = 0
+        var ok = false
+        if k < vchars.length and is_ident_start(vchars[k]) {
+            k = k + 1
+            while k < vchars.length and is_ident_part(vchars[k]) {
+                k = k + 1
+            }
+            var m = k
+            while m < vchars.length and is_space(vchars[m]) {
+                m = m + 1
+            }
+            if m < vchars.length and vchars[m] == ":" {
+                ok = true
+            }
+        }
+        if !ok {
+            return error(err(
+                "não consegui ler o parâmetro '" + value + "' de `fn " + fn_name + "` (todo parâmetro precisa de tipo: `nome: tipo`)",
+                position
+            ))
+        }
+        names.add(value.slice(0, k))
+    }
+    return names
+}
+
+// Varre o arquivo procurando `fn nome(...)` e devolve as assinaturas.
+pub fn function_parameters(source: str): {str: [str]} ! CompileError {
+    let chars = source.chars()
+    let total = chars.length
+    var functions: {str: [str]} = {}
+    var index = 0
+
+    while index < total {
+        let comment_end = skip_comment(chars, index)
+        if comment_end != index {
+            index = comment_end
+            continue
+        }
+        let c = chars[index]
+        if c == "\"" or c == "'" {
+            index = skip_string(chars, index)
+            continue
+        }
+
+        if index + 1 < total and chars[index] == "f" and chars[index + 1] == "n" {
+            let before_ok = index == 0 or !is_ident_part(chars[index - 1])
+            let after = index + 2
+            let after_ok = after >= total or !is_ident_part(chars[after])
+            if before_ok and after_ok {
+                let cursor = skip_space(chars, after)
+                if cursor < total and is_ident_start(chars[cursor]) {
+                    var k = cursor + 1
+                    while k < total and is_name_part(chars[k]) {
+                        k = k + 1
+                    }
+                    let name = join_range(chars, cursor, k)
+                    let open = skip_space(chars, k)
+                    if open < total and chars[open] == "(" {
+                        let params_end = find_matching(chars, open, "(", ")")
+                        if params_end < 0 {
+                            return error(err(
+                                "lista de parâmetros de '" + name + "' sem fechar",
+                                open
+                            ))
+                        }
+                        let parameters = split_parameters(chars, open + 1, params_end, name, open)?
+                        functions[name] = parameters
+                        index = params_end + 1
+                        continue
+                    }
+                }
+            }
+        }
+        index = index + 1
+    }
+    return functions
+}
+
+// -- imports ----------------------------------------------------------------
+
+// Lista `a, b as c` de um `import ... : ...` (partes que não batem são
+// ignoradas, como no Python).
+fn parse_name_list(text: str): [NameRef] {
+    var names: [NameRef] = []
+    for part in text.split(",") {
+        let p = part.trim()
+        if p == "" {
+            continue
+        }
+        let pchars = p.chars()
+        var k = 0
+        if !is_ident_start(pchars[0]) {
+            continue
+        }
+        k = 1
+        while k < pchars.length and is_ident_part(pchars[k]) {
+            k = k + 1
+        }
+        let name = join_range(pchars, 0, k)
+        if k == pchars.length {
+            names.add(NameRef { name: name })
+            continue
+        }
+        // tenta `nome as apelido`
+        var m = k
+        var spaces = 0
+        while m < pchars.length and is_space(pchars[m]) {
+            m = m + 1
+            spaces = spaces + 1
+        }
+        if spaces > 0 and m + 1 < pchars.length and pchars[m] == "a" and pchars[m + 1] == "s" {
+            var n = m + 2
+            var spaces2 = 0
+            while n < pchars.length and is_space(pchars[n]) {
+                n = n + 1
+                spaces2 = spaces2 + 1
+            }
+            if spaces2 > 0 and n < pchars.length and is_ident_start(pchars[n]) {
+                let alias_start = n
+                n = n + 1
+                while n < pchars.length and is_ident_part(pchars[n]) {
+                    n = n + 1
+                }
+                if n == pchars.length {
+                    names.add(NameRef { name: name, alias: join_range(pchars, alias_start, n) })
+                    continue
+                }
+            }
+        }
+        // não bateu: o Python descarta em silêncio
+    }
+    return names
+}
+
+fn is_word_char(c: str): bool {
+    return is_ident_part(c)
+}
+
+// Lê todas as linhas `import ...` do arquivo.
+pub fn scan_imports(source: str): [ImportRecord] {
+    var records: [ImportRecord] = []
+    for line in source.split("\n") {
+        var text = line
+        if text.ends_with("\r") {
+            text = text.slice(0, text.length - 1)
+        }
+        let chars = text.chars()
+        let total = chars.length
+        var i = 0
+        while i < total and is_space(chars[i]) {
+            i = i + 1
+        }
+        if i + 6 > total {
+            continue
+        }
+        if join_range(chars, i, i + 6) != "import" {
+            continue
+        }
+        i = i + 6
+        if i >= total or !is_space(chars[i]) {
+            continue
+        }
+        while i < total and is_space(chars[i]) {
+            i = i + 1
+        }
+
+        var path = ""
+        if i < total and chars[i] == "\"" {
+            var j = i + 1
+            while j < total and chars[j] != "\"" {
+                j = j + 1
+            }
+            if j >= total or j == i + 1 {
+                continue
+            }
+            path = join_range(chars, i + 1, j)
+            i = j + 1
+        } else {
+            if i >= total or !is_ident_start(chars[i]) {
+                continue
+            }
+            var j = i + 1
+            while j < total and (is_ident_part(chars[j]) or chars[j] == "." or chars[j] == "/" or chars[j] == "-") {
+                j = j + 1
+            }
+            path = join_range(chars, i, j)
+            i = j
+        }
+
+        // resto da linha
+        let spaces_before = i
+        while i < total and is_space(chars[i]) {
+            i = i + 1
+        }
+        if i >= total {
+            records.add(ImportRecord { path: path })
+            continue
+        }
+
+        // `import x as apelido` (ou a sintaxe antiga `import x as a, b`)
+        if i > spaces_before and i + 1 < total and chars[i] == "a" and chars[i + 1] == "s" {
+            var j = i + 2
+            if j < total and is_space(chars[j]) {
+                while j < total and is_space(chars[j]) {
+                    j = j + 1
+                }
+                if j >= total {
+                    continue
+                }
+                var end = total
+                while end > j and is_space(chars[end - 1]) {
+                    end = end - 1
+                }
+                let rest = join_range(chars, j, end)
+                if rest.has(",") {
+                    records.add(ImportRecord {
+                        path: path,
+                        names: parse_name_list(rest),
+                        has_names: true,
+                    })
+                } else {
+                    records.add(ImportRecord { path: path, alias: rest })
+                }
+                continue
+            }
+            continue
+        }
+
+        // `import x: nomes`
+        if chars[i] == ":" {
+            let rest_all = join_range(chars, i + 1, total)
+            if rest_all == "" {
+                continue
+            }
+            var end = total
+            while end > i + 1 and is_space(chars[end - 1]) {
+                end = end - 1
+            }
+            let rest = join_range(chars, i + 1, end)
+            records.add(ImportRecord {
+                path: path,
+                names: parse_name_list(rest),
+                has_names: true,
+            })
+            continue
+        }
+
+        // sobrou lixo: a linha não é um import
+    }
+    return records
+}
+
+// -- plano do helper de escape ---------------------------------------------
+
+// Decide como o código gerado chama um helper e se falta um import.
+pub fn plan_escape(source: str, module_path: str, helper: str): EscapePlan {
+    var core: [ImportRecord] = []
+    var hint = ""
+    for record in scan_imports(source) {
+        let path = clean_module_path(record.path)
+        let base = module_basename(path)
+        if is_module_name(base) {
+            core.add(record)
+        } else if base == "html" or base == "htmx" {
+            var parent = ""
+            if path.has("/") {
+                let parts = path.split("/")
+                var pp: [str] = []
+                var k = 0
+                while k < parts.length - 1 {
+                    pp.add(parts[k])
+                    k = k + 1
+                }
+                parent = pp.join("/")
+            }
+            if parent != "" and is_module_name(module_basename(parent)) {
+                if hint == "" {
+                    hint = parent
+                }
+            }
+        }
+    }
+
+    for record in core {
+        let path = clean_module_path(record.path)
+        let base = module_basename(path)
+        if record.alias != "" {
+            return EscapePlan { reference: record.alias + "." + helper }
+        }
+        if record.has_names {
+            for nr in record.names {
+                if nr.name == helper {
+                    if nr.alias != "" {
+                        return EscapePlan { reference: nr.alias }
+                    }
+                    return EscapePlan { reference: helper }
+                }
+            }
+            return EscapePlan { reference: helper, inject: import_line(path, helper) }
+        }
+        return EscapePlan { reference: base + "." + helper }
+    }
+
+    var target = hint
+    if target == "" {
+        target = module_path
+    }
+    return EscapePlan { reference: helper, inject: import_line(target, helper) }
+}
+
+pub fn plan_response_html(source: str): EscapePlan {
+    var html_conflict = false
+    for record in scan_imports(source) {
+        if clean_module_path(record.path) == "jabu/http" {
+            if record.alias != "" {
+                return EscapePlan { reference: record.alias + ".html" }
+            }
+            if record.has_names {
+                for nr in record.names {
+                    if nr.name == "html" {
+                        var reference = nr.name
+                        if nr.alias != "" {
+                            reference = nr.alias
+                        }
+                        return EscapePlan { reference: reference }
+                    }
+                }
+            } else {
+                return EscapePlan { reference: module_basename(record.path) + ".html" }
+            }
+        }
+        for nr in record.names {
+            if nr.name == "html" or nr.alias == "html" {
+                html_conflict = true
+            }
+        }
+    }
+
+    if html_conflict {
+        var alias = "JxHttp"
+        while source.has(alias) {
+            alias = alias + "X"
+        }
+        return EscapePlan {
+            reference: alias + ".html",
+            inject: "import jabu/http as " + alias,
+        }
+    }
+    return EscapePlan {
+        reference: "html",
+        inject: "import jabu/http: html",
+    }
+}
+
+// -- injeção do import ------------------------------------------------------
+
+fn is_import_line(text: str): bool {
+    let chars = text.chars()
+    var i = 0
+    while i < chars.length and is_space(chars[i]) {
+        i = i + 1
+    }
+    if i + 6 > chars.length {
+        return false
+    }
+    if join_range(chars, i, i + 6) != "import" {
+        return false
+    }
+    let after = i + 6
+    if after >= chars.length {
+        return true
+    }
+    return !is_word_char(chars[after])
+}
+
+// Insere a linha de import depois da última linha `import` do arquivo.
+pub fn insert_import(source: str, line: str): str {
+    var newline = "\n"
+    if source.has("\r\n") {
+        newline = "\r\n"
+    }
+    let lines = source.split(newline)
+    var last = -1
+    var index = 0
+    for text in lines {
+        if is_import_line(text) {
+            last = index
+        }
+        index = index + 1
+    }
+    var at = 0
+    if last >= 0 {
+        at = last + 1
+    }
+    var result: [str] = []
+    var i = 0
+    while i < lines.length and i < at {
+        result.add(lines[i])
+        i = i + 1
+    }
+    result.add(line)
+    while i < lines.length {
+        result.add(lines[i])
+        i = i + 1
+    }
+    return result.join(newline)
+}
+
+// -- resolução de módulos ---------------------------------------------------
+
+fn join_dir(dir: str, rest: str): str {
+    if dir == "" {
+        return rest
+    }
+    return dir + "/" + rest
+}
+
+// Lê o `main` do `jabu.json` de um pacote, se houver.
+fn json_main(info_text: str): str? {
+    let parsed = json.parse(info_text) catch { return none }
+    return json.text(parsed, "main")
+}
+
+// Mesma ordem da Jabu: arquivo vizinho e depois `jabu_modules` subindo a
+// árvore de pastas. `base_dir` é a pasta do arquivo (relativa ao diretório
+// onde o comando rodou).
+pub fn resolve_module(path: str, base_dir: str): str? {
+    var clean = path
+    if clean.ends_with(".jabux") {
+        clean = clean.slice(0, clean.length - 6)
+    }
+    clean = clean_module_path(clean)
+    if clean.starts_with("std/") or clean.starts_with("jabu/") {
+        return none
+    }
+    for extension in [".jabux", ".jabu"] {
+        let local = join_dir(base_dir, clean + extension)
+        if fs.exists(local) and !fs.is_folder(local) {
+            return local
+        }
+    }
+
+    var name = clean
+    var rest = ""
+    if clean.has("/") {
+        let parts = clean.split("/")
+        name = parts[0]
+        var rp: [str] = []
+        var k = 1
+        while k < parts.length {
+            rp.add(parts[k])
+            k = k + 1
+        }
+        rest = rp.join("/")
+    }
+    if name == "" or name == "." or name == ".." {
+        return none
+    }
+
+    // sobe da base_dir até a raiz (relativo ao diretório do comando)
+    var dir = base_dir
+    var level = 0
+    while level < 64 {
+        let package = join_dir(dir, "jabu_modules/" + name)
+        if fs.is_folder(package) {
+            var target_rest = rest
+            if rest == "" {
+                target_rest = name + ".jabu"
+                let info_text = fs.read(join_dir(package, "jabu.json")) catch ""
+                if info_text != "" {
+                    if let main = json_main(info_text) {
+                        target_rest = main
+                    }
+                }
+            } else {
+                target_rest = rest + ".jabu"
+            }
+            let target = join_dir(package, target_rest)
+            if fs.exists(target) and !fs.is_folder(target) {
+                return target
+            }
+            return none
+        }
+        dir = join_dir(dir, "..")
+        level = level + 1
+    }
+    return none
+}
+
+// Junta as assinaturas das funções importadas, para validar `<Card>`.
+pub fn merge_imported_functions(source: str, base_dir: str, functions: {str: [str]}): {str: [str]} ! CompileError {
+    var merged = functions
+    for record in scan_imports(source) {
+        if let resolved = resolve_module(record.path, base_dir) {
+            let text = fs.read(resolved) catch { continue }
+            let found = function_parameters(text)?
+            for name in found.keys() {
+                if !merged.has(name) {
+                    if let parameters = found.get(name) {
+                        merged[name] = parameters
+                    }
+                }
+            }
+        }
+    }
+    return merged
+}
+
+// -- `raw(...)` e `children` ------------------------------------------------
+
+// Se a expressão é exatamente `raw(...)`, devolve o que está dentro.
+pub fn raw_inner(expression: str): str? {
+    let text = expression.trim()
+    let chars = text.chars()
+    if chars.length < 4 {
+        return none
+    }
+    if join_range(chars, 0, 3) != "raw" {
+        return none
+    }
+    var k = 3
+    while k < chars.length and is_space(chars[k]) {
+        k = k + 1
+    }
+    if k >= chars.length or chars[k] != "(" {
+        return none
+    }
+    if chars[chars.length - 1] != ")" {
+        return none
+    }
+    let close = find_matching(chars, k, "(", ")")
+    if close != chars.length - 1 {
+        return none
+    }
+    return join_range(chars, k + 1, chars.length - 1).trim()
+}
+
+// A última `fn` declarada antes de `position` aceita o parâmetro
+// `children`? (usado para `{children}` virar a variável certa)
+pub fn inside_children_component(chars: [str], position: int, local_functions: {str: [str]}): bool {
+    var last_name = ""
+    var found_any = false
+    var i = 0
+    while i < position {
+        let at_line_start = i == 0 or chars[i - 1] == "\n"
+        if at_line_start {
+            let total = chars.length
+            var j = i
+            while j < total and (chars[j] == " " or chars[j] == "\t") {
+                j = j + 1
+            }
+            // `pub` opcional
+            if j + 3 < total and chars[j] == "p" and chars[j + 1] == "u" and chars[j + 2] == "b" and (chars[j + 3] == " " or chars[j + 3] == "\t") {
+                j = j + 3
+                while j < total and (chars[j] == " " or chars[j] == "\t") {
+                    j = j + 1
+                }
+            }
+            // `fn` + espaço
+            if j + 2 < total and chars[j] == "f" and chars[j + 1] == "n" and (chars[j + 2] == " " or chars[j + 2] == "\t") {
+                j = j + 2
+                while j < total and (chars[j] == " " or chars[j] == "\t") {
+                    j = j + 1
+                }
+                if j < total and is_ident_start(chars[j]) {
+                    var m = j + 1
+                    while m < total and is_ident_part(chars[m]) {
+                        m = m + 1
+                    }
+                    last_name = join_range(chars, j, m)
+                    found_any = true
+                }
+            }
+        }
+        i = i + 1
+    }
+    if !found_any {
+        return false
+    }
+    let parameters = local_functions.get(last_name) ?? []
+    for p in parameters {
+        if p == "children" {
+            return true
+        }
+    }
+    return false
+}

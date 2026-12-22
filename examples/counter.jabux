@@ -1,0 +1,44 @@
+import jabu/http: Request, Response, serve, get, html
+import jabu/env
+import "../html": Page, Heading, Paragraph
+import "../htmx": hx_get_button
+
+fn home(req: Request): Response {
+    let valor = (req.query.get("valor") ?? "0").to_int() catch 0
+    let conteudo = <Page title="Contador JabuX">
+        <Heading>Contador</Heading>
+        <div id="valor">
+            <Paragraph>Valor: {valor}</Paragraph>
+            {raw(hx_get_button("Aumentar", "/valor?valor={proximo(valor)}", "#valor"))}
+        </div>
+    </Page>
+    return html(200, conteudo)
+}
+
+// O HTMX pede só este pedaço e troca o #valor no navegador.
+fn valor(req: Request): Response {
+    let atual = (req.query.get("valor") ?? "0").to_int() catch 0
+    let parcial = <div id="valor">
+        <Paragraph>Valor: {atual}</Paragraph>
+        {raw(hx_get_button("Aumentar", "/valor?valor={proximo(atual)}", "#valor"))}
+    </div>
+    return html(200, parcial)
+}
+
+fn proximo(n: int): int {
+    if n < 1000000 {
+        return n + 1
+    }
+    return 0
+}
+
+fn main() {
+    let porta = (env.get("PORT") ?? "8080").to_int() catch 8080
+    let rotas = [
+        get("/", home),
+        get("/valor", valor),
+    ]
+    serve(porta, rotas) catch e {
+        print("servidor parou: {e}")
+    }
+}

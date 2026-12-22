@@ -1,0 +1,21 @@
+# Jabu build output and downloaded packages
+build/
+bin/
+docs/
+jabu_modules/
+node_modules/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Python development/test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Operating system files
+.DS_Store
+Thumbs.db

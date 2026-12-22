@@ -1,0 +1,97 @@
+// AST dos templates JabuX e tipos de erro do compilador.
+//
+// A Jabu não tem soma de tipos, então cada nó do template é um único struct
+// com um campo `kind` (`text`, `raw`, `expr`, `element`, `fragment`, `if`,
+// `for`) e os campos que aquele tipo usa.
+
+// Erro do compilador, com a posição no arquivo `.jabux` original.
+pub struct CompileError {
+    message: str
+    position: int
+}
+
+// Resultado de uma leitura parcial do código-fonte: o texto lido, onde a
+// leitura parou e a posição onde ela começou.
+pub struct Read {
+    text: str = ""
+    index: int = 0
+    position: int = 0
+}
+
+// Um atributo de tag: `nome="fixo"`, `nome={expr}` ou só `nome`.
+pub struct Attr {
+    name: str
+    value: str = ""
+    has_value: bool = false
+    is_expr: bool = false
+    position: int = 0
+}
+
+// Um nó do template. Campos que não pertencem ao `kind` ficam com o padrão.
+pub struct Node {
+    kind: str = "text"
+    value: str = ""
+    position: int = 0
+    name: str = ""
+    attributes: [Attr] = []
+    children: [Node] = []
+    self_closing: bool = false
+    // {if}
+    then_branch: [Node] = []
+    else_branch: [Node] = []
+    has_else: bool = false
+    // {for}
+    names: str = ""
+    iterable: str = ""
+}
+
+// O nó parseado e a posição logo depois dele.
+pub struct ParseResult {
+    node: Node
+    index: int = 0
+}
+
+// Filhos parseados até um terminador (`{else}`, `{/if}`...) ou o fim.
+// `term_kind` vazio quer dizer que fechou por tag (`</main>`), não por bloco.
+pub struct ChildrenResult {
+    children: [Node] = []
+    term_kind: str = ""
+    term_payload: str = ""
+    term_position: int = 0
+    index: int = 0
+}
+
+// Classificação do conteúdo de `{...}`: `if`, `else if`, `else`, `/if`,
+// `/for`, `for` ou `expr`.
+pub struct Classify {
+    kind: str
+    payload: str = ""
+}
+
+// Um nome importado, com o apelido opcional (`escape_html as esc`).
+pub struct NameRef {
+    name: str
+    alias: str = ""
+}
+
+// Uma linha de `import`, com o caminho, o apelido e os nomes escolhidos.
+pub struct ImportRecord {
+    path: str
+    alias: str = ""
+    names: [NameRef] = []
+    has_names: bool = false
+}
+
+// Como o código gerado chama um helper e o import que falta injetar.
+// `inject` vazio quer dizer que já existe um import aproveitável.
+pub struct EscapePlan {
+    reference: str
+    inject: str = ""
+}
+
+// Onde começa cada `fn` do arquivo, para saber em qual função um `{children}`
+// apareceu.
+pub struct FnDecl {
+    position: int
+    name: str
+}

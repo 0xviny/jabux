@@ -1,0 +1,725 @@
+// Helpers puros de texto usados pelo compilador: classificação de `{...}`,
+// escapes de HTML e de string Jabu.
+//
+// Tudo aqui opera em strings pequenas (trechos já extraídos), então pode usar
+// `slice` sem medo de performance.
+
+import "ast": Classify, Node
+
+// -- caracteres -------------------------------------------------------------
+
+pub fn is_ident_start(c: str): bool {
+    return "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_".has(c)
+}
+
+pub fn is_ident_part(c: str): bool {
+    return "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_".has(c) or "0123456789".has(c)
+}
+
+// Nomes de tag e atributo também aceitam `-`, `:` e `.` (como o
+// `_read_identifier` do Python original: `hx-get`, `xlink:href`...).
+pub fn is_name_part(c: str): bool {
+    return is_ident_part(c) or c == "-" or c == ":" or c == "."
+}
+
+pub fn is_space(c: str): bool {
+    return c == " " or c == "\t" or c == "\n" or c == "\r"
+}
+
+// -- leitura de código ------------------------------------------------------
+
+// Junta os caracteres de `chars[from:upto]`.
+pub fn join_range(chars: [str], from: int, upto: int): str {
+    var parts: [str] = []
+    var k = from
+    while k < upto and k < chars.length {
+        parts.add(chars[k])
+        k = k + 1
+    }
+    return parts.join("")
+}
+
+// Fim do comentário `//` ou `/* */` que começa em `index`; devolve o próprio
+// `index` quando não há comentário ali.
+pub fn skip_comment(chars: [str], index: int): int {
+    let total = chars.length
+    if index + 1 < total and chars[index] == "/" and chars[index + 1] == "/" {
+        var j = index + 2
+        while j < total and chars[j] != "\n" {
+            j = j + 1
+        }
+        if j >= total {
+            return total
+        }
+        return j + 1
+    }
+    if index + 1 < total and chars[index] == "/" and chars[index + 1] == "*" {
+        var j = index + 2
+        while j + 1 < total {
+            if chars[j] == "*" and chars[j + 1] == "/" {
+                return j + 2
+            }
+            j = j + 1
+        }
+        return total
+    }
+    return index
+}
+
+// Fim da string que começa em `index` (aspas simples ou duplas, com
+// escapes); devolve o tamanho do arquivo quando ela não fecha.
+pub fn skip_string(chars: [str], index: int): int {
+    let quote = chars[index]
+    let total = chars.length
+    var j = index + 1
+    while j < total {
+        if chars[j] == "\\" {
+            j = j + 2
+        } else if chars[j] == quote {
+            return j + 1
+        } else {
+            j = j + 1
+        }
+    }
+    return total
+}
+
+pub fn skip_space(chars: [str], index: int): int {
+    let total = chars.length
+    var j = index
+    while j < total and is_space(chars[j]) {
+        j = j + 1
+    }
+    return j
+}
+
+// -- classificação de {...} -------------------------------------------------
+
+fn after_keyword(text: str, keyword: str): str? {
+    if !text.starts_with(keyword) {
+        return none
+    }
+    let rest = text.slice(keyword.length, text.length)
+    var i = 0
+    while i < rest.length and is_space(rest.slice(i, i + 1)) {
+        i = i + 1
+    }
+    if i == 0 {
+        return none
+    }
+    return rest.slice(i, rest.length)
+}
+
+pub fn classify(content: str): Classify {
+    var t = content.trim()
+    if t.starts_with(":") {
+        t = t.slice(1, t.length).trim()
+    }
+    if t == "else" { return Classify { kind: "else" } }
+    if t == "/if" { return Classify { kind: "/if" } }
+    if t == "/for" { return Classify { kind: "/for" } }
+
+    if let rest = after_keyword(t, "else") {
+        if let rest2 = after_keyword(rest, "if") {
+            let payload = rest2.trim()
+            if payload != "" {
+                return Classify { kind: "else-if", payload: payload }
+            }
+        }
+    }
+    if let rest = after_keyword(t, "if") {
+        let payload = rest.trim()
+        if payload != "" {
+            return Classify { kind: "if", payload: payload }
+        }
+    }
+    if let rest = after_keyword(t, "for") {
+        let payload = rest.trim()
+        if payload != "" {
+            return Classify { kind: "for", payload: payload }
+        }
+    }
+    return Classify { kind: "expr", payload: t }
+}
+
+// -- HTML -------------------------------------------------------------------
+
+fn named_entity(name: str): str? {
+    if name == "amp" { return "&" }
+    if name == "lt" { return "<" }
+    if name == "gt" { return ">" }
+    if name == "quot" { return "\"" }
+    if name == "apos" { return "'" }
+    if name == "nbsp" { return "\u{a0}" }
+    if name == "copy" { return "\u{a9}" }
+    if name == "reg" { return "\u{ae}" }
+    if name == "mdash" { return "\u{2014}" }
+    if name == "ndash" { return "\u{2013}" }
+    if name == "hellip" { return "\u{2026}" }
+    if name == "laquo" { return "\u{ab}" }
+    if name == "raquo" { return "\u{bb}" }
+    if name == "deg" { return "\u{b0}" }
+    if name == "times" { return "\u{d7}" }
+    if name == "eacute" { return "\u{e9}" }
+    if name == "agrave" { return "\u{e0}" }
+    if name == "aacute" { return "\u{e1}" }
+    if name == "atilde" { return "\u{e3}" }
+    if name == "ccedil" { return "\u{e7}" }
+    if name == "oacute" { return "\u{f3}" }
+    if name == "ocirc" { return "\u{f4}" }
+    if name == "otilde" { return "\u{f5}" }
+    if name == "uacute" { return "\u{fa}" }
+    if name == "uuml" { return "\u{fc}" }
+    if name == "ntilde" { return "\u{f1}" }
+    if name == "sect" { return "\u{a7}" }
+    if name == "para" { return "\u{b6}" }
+    if name == "middot" { return "\u{b7}" }
+    if name == "bull" { return "\u{2022}" }
+    if name == "dagger" { return "\u{2020}" }
+    if name == "trade" { return "\u{2122}" }
+    if name == "euro" { return "\u{20ac}" }
+    if name == "pound" { return "\u{a3}" }
+    if name == "yen" { return "\u{a5}" }
+    if name == "cent" { return "\u{a2}" }
+    if name == "plusmn" { return "\u{b1}" }
+    if name == "frac12" { return "\u{bd}" }
+    if name == "frac14" { return "\u{bc}" }
+    if name == "frac34" { return "\u{be}" }
+    if name == "sup2" { return "\u{b2}" }
+    if name == "sup3" { return "\u{b3}" }
+    if name == "micro" { return "\u{b5}" }
+    if name == "not" { return "\u{ac}" }
+    if name == "shy" { return "\u{ad}" }
+    if name == "macr" { return "\u{af}" }
+    if name == "acute" { return "\u{b4}" }
+    if name == "cedil" { return "\u{b8}" }
+    if name == "uml" { return "\u{a8}" }
+    if name == "ordf" { return "\u{aa}" }
+    if name == "ordm" { return "\u{ba}" }
+    if name == "iexcl" { return "\u{a1}" }
+    if name == "iquest" { return "\u{bf}" }
+    if name == "brvbar" { return "\u{a6}" }
+    if name == "die" or name == "die" { return "\u{a8}" }
+    if name == "Aacute" { return "\u{c1}" }
+    if name == "Eacute" { return "\u{c9}" }
+    if name == "Iacute" { return "\u{cd}" }
+    if name == "Oacute" { return "\u{d3}" }
+    if name == "Uacute" { return "\u{da}" }
+    if name == "Ntilde" { return "\u{d1}" }
+    if name == "Ccedil" { return "\u{c7}" }
+    if name == "auml" { return "\u{e4}" }
+    if name == "ouml" { return "\u{f6}" }
+    if name == "szlig" { return "\u{df}" }
+    if name == "aring" { return "\u{e5}" }
+    if name == "oslash" { return "\u{f8}" }
+    if name == "aelig" { return "\u{e6}" }
+    if name == "oelig" { return "\u{f8}" }
+    if name == "scedil" { return "\u{15f}" }
+    if name == "scaron" { return "\u{161}" }
+    if name == "zcaron" { return "\u{17e}" }
+    if name == "lsquo" { return "\u{2018}" }
+    if name == "rsquo" { return "\u{2019}" }
+    if name == "ldquo" { return "\u{201c}" }
+    if name == "rdquo" { return "\u{201d}" }
+    if name == "sbquo" { return "\u{201a}" }
+    if name == "bdquo" { return "\u{201e}" }
+    if name == "lsaquo" { return "\u{2039}" }
+    if name == "rsaquo" { return "\u{203a}" }
+    if name == "oline" { return "\u{203e}" }
+    if name == "frasl" { return "\u{2044}" }
+    if name == "weierp" { return "\u{2118}" }
+    if name == "real" { return "\u{211c}" }
+    if name == "image" { return "\u{2111}" }
+    if name == "alefsym" { return "\u{2135}" }
+    if name == "larr" { return "\u{2190}" }
+    if name == "uarr" { return "\u{2191}" }
+    if name == "rarr" { return "\u{2192}" }
+    if name == "darr" { return "\u{2193}" }
+    if name == "harr" { return "\u{2194}" }
+    if name == "crarr" { return "\u{21b5}" }
+    if name == "lArr" { return "\u{21d0}" }
+    if name == "uArr" { return "\u{21d1}" }
+    if name == "rArr" { return "\u{21d2}" }
+    if name == "dArr" { return "\u{21d3}" }
+    if name == "hArr" { return "\u{21d4}" }
+    if name == "forall" { return "\u{2200}" }
+    if name == "part" { return "\u{2202}" }
+    if name == "exist" { return "\u{2203}" }
+    if name == "empty" { return "\u{2205}" }
+    if name == "nabla" { return "\u{2207}" }
+    if name == "isin" { return "\u{2208}" }
+    if name == "notin" { return "\u{2209}" }
+    if name == "ni" { return "\u{220b}" }
+    if name == "prod" { return "\u{220f}" }
+    if name == "sum" { return "\u{2211}" }
+    if name == "minus" { return "\u{2212}" }
+    if name == "lowast" { return "\u{2217}" }
+    if name == "radic" { return "\u{221a}" }
+    if name == "prop" { return "\u{221d}" }
+    if name == "infin" { return "\u{221e}" }
+    if name == "ang" { return "\u{2220}" }
+    if name == "and" { return "\u{2227}" }
+    if name == "or" { return "\u{2228}" }
+    if name == "cap" { return "\u{2229}" }
+    if name == "cup" { return "\u{222a}" }
+    if name == "int" { return "\u{222b}" }
+    if name == "there4" { return "\u{2234}" }
+    if name == "sim" { return "\u{223c}" }
+    if name == "cong" { return "\u{2245}" }
+    if name == "asymp" { return "\u{2248}" }
+    if name == "ne" { return "\u{2260}" }
+    if name == "equiv" { return "\u{2261}" }
+    if name == "le" { return "\u{2264}" }
+    if name == "ge" { return "\u{2265}" }
+    if name == "sub" { return "\u{2282}" }
+    if name == "sup" { return "\u{2283}" }
+    if name == "nsub" { return "\u{2284}" }
+    if name == "sube" { return "\u{2286}" }
+    if name == "supe" { return "\u{2287}" }
+    if name == "oplus" { return "\u{2295}" }
+    if name == "otimes" { return "\u{2297}" }
+    if name == "perp" { return "\u{22a5}" }
+    if name == "sdot" { return "\u{22c5}" }
+    if name == "lceil" { return "\u{2308}" }
+    if name == "rceil" { return "\u{2309}" }
+    if name == "lfloor" { return "\u{230a}" }
+    if name == "rfloor" { return "\u{230b}" }
+    if name == "lang" { return "\u{2329}" }
+    if name == "rang" { return "\u{232a}" }
+    if name == "loz" { return "\u{25ca}" }
+    if name == "spades" { return "\u{2660}" }
+    if name == "clubs" { return "\u{2663}" }
+    if name == "hearts" { return "\u{2665}" }
+    if name == "diams" { return "\u{2666}" }
+    if name == "fnof" { return "\u{192}" }
+    if name == "Alpha" { return "\u{391}" }
+    if name == "Beta" { return "\u{392}" }
+    if name == "Gamma" { return "\u{393}" }
+    if name == "Delta" { return "\u{394}" }
+    if name == "Omega" { return "\u{3a9}" }
+    if name == "alpha" { return "\u{3b1}" }
+    if name == "beta" { return "\u{3b2}" }
+    if name == "gamma" { return "\u{3b3}" }
+    if name == "delta" { return "\u{3b4}" }
+    if name == "pi" { return "\u{3c0}" }
+    if name == "sigma" { return "\u{3c3}" }
+    if name == "tau" { return "\u{3c4}" }
+    if name == "phi" { return "\u{3c6}" }
+    if name == "omega" { return "\u{3c9}" }
+    return none
+}
+
+fn base_of(hex: bool): int {
+    if hex { return 16 }
+    return 10
+}
+
+fn digit_value(c: str, hex: bool): int? {
+    if hex {
+        return "0123456789abcdef".index_of(c.lower())
+    }
+    return "0123456789".index_of(c)
+}
+
+// Converte `&#39;` / `&#x27;`. Devolve `none` quando o número não é válido,
+// e o texto original deve ficar como está.
+fn decode_number(digits: str, hex: bool): str? {
+    if digits == "" {
+        return none
+    }
+    var value = 0
+    let chars = digits.chars()
+    for c in chars {
+        if let d = digit_value(c, hex) {
+            value = value * base_of(hex) + d
+        } else {
+            return none
+        }
+    }
+    if let decoded = code_to_char(value) {
+        return decoded
+    }
+    return none
+}
+
+fn code_to_char(value: int): str? {
+    if value == 34 { return "\"" }
+    if value == 38 { return "&" }
+    if value == 39 { return "'" }
+    if value == 60 { return "<" }
+    if value == 62 { return ">" }
+    if value == 96 { return "`" }
+    if value == 160 { return "\u{a0}" }
+    if value == 161 { return "\u{a1}" }
+    if value == 162 { return "\u{a2}" }
+    if value == 163 { return "\u{a3}" }
+    if value == 164 { return "\u{a4}" }
+    if value == 165 { return "\u{a5}" }
+    if value == 166 { return "\u{a6}" }
+    if value == 167 { return "\u{a7}" }
+    if value == 168 { return "\u{a8}" }
+    if value == 169 { return "\u{a9}" }
+    if value == 170 { return "\u{aa}" }
+    if value == 171 { return "\u{ab}" }
+    if value == 172 { return "\u{ac}" }
+    if value == 173 { return "\u{ad}" }
+    if value == 174 { return "\u{ae}" }
+    if value == 175 { return "\u{af}" }
+    if value == 176 { return "\u{b0}" }
+    if value == 177 { return "\u{b1}" }
+    if value == 178 { return "\u{b2}" }
+    if value == 179 { return "\u{b3}" }
+    if value == 180 { return "\u{b4}" }
+    if value == 181 { return "\u{b5}" }
+    if value == 182 { return "\u{b6}" }
+    if value == 183 { return "\u{b7}" }
+    if value == 184 { return "\u{b8}" }
+    if value == 185 { return "\u{b9}" }
+    if value == 186 { return "\u{ba}" }
+    if value == 187 { return "\u{bb}" }
+    if value == 188 { return "\u{bc}" }
+    if value == 189 { return "\u{bd}" }
+    if value == 190 { return "\u{be}" }
+    if value == 191 { return "\u{bf}" }
+    if value == 192 { return "\u{c0}" }
+    if value == 193 { return "\u{c1}" }
+    if value == 194 { return "\u{c2}" }
+    if value == 195 { return "\u{c3}" }
+    if value == 196 { return "\u{c4}" }
+    if value == 197 { return "\u{c5}" }
+    if value == 198 { return "\u{c6}" }
+    if value == 199 { return "\u{c7}" }
+    if value == 200 { return "\u{c8}" }
+    if value == 201 { return "\u{c9}" }
+    if value == 202 { return "\u{ca}" }
+    if value == 203 { return "\u{cb}" }
+    if value == 204 { return "\u{cc}" }
+    if value == 205 { return "\u{cd}" }
+    if value == 206 { return "\u{ce}" }
+    if value == 207 { return "\u{cf}" }
+    if value == 208 { return "\u{d0}" }
+    if value == 209 { return "\u{d1}" }
+    if value == 210 { return "\u{d2}" }
+    if value == 211 { return "\u{d3}" }
+    if value == 212 { return "\u{d4}" }
+    if value == 213 { return "\u{d5}" }
+    if value == 214 { return "\u{d6}" }
+    if value == 215 { return "\u{d7}" }
+    if value == 216 { return "\u{d8}" }
+    if value == 217 { return "\u{d9}" }
+    if value == 218 { return "\u{da}" }
+    if value == 219 { return "\u{db}" }
+    if value == 220 { return "\u{dc}" }
+    if value == 221 { return "\u{dd}" }
+    if value == 222 { return "\u{de}" }
+    if value == 223 { return "\u{df}" }
+    if value == 224 { return "\u{e0}" }
+    if value == 225 { return "\u{e1}" }
+    if value == 226 { return "\u{e2}" }
+    if value == 227 { return "\u{e3}" }
+    if value == 228 { return "\u{e4}" }
+    if value == 229 { return "\u{e5}" }
+    if value == 230 { return "\u{e6}" }
+    if value == 231 { return "\u{e7}" }
+    if value == 232 { return "\u{e8}" }
+    if value == 233 { return "\u{e9}" }
+    if value == 234 { return "\u{ea}" }
+    if value == 235 { return "\u{eb}" }
+    if value == 236 { return "\u{ec}" }
+    if value == 237 { return "\u{ed}" }
+    if value == 238 { return "\u{ee}" }
+    if value == 239 { return "\u{ef}" }
+    if value == 240 { return "\u{f0}" }
+    if value == 241 { return "\u{f1}" }
+    if value == 242 { return "\u{f2}" }
+    if value == 243 { return "\u{f3}" }
+    if value == 244 { return "\u{f4}" }
+    if value == 245 { return "\u{f5}" }
+    if value == 246 { return "\u{f6}" }
+    if value == 247 { return "\u{f7}" }
+    if value == 248 { return "\u{f8}" }
+    if value == 249 { return "\u{f9}" }
+    if value == 250 { return "\u{fa}" }
+    if value == 251 { return "\u{fb}" }
+    if value == 252 { return "\u{fc}" }
+    if value == 253 { return "\u{fd}" }
+    if value == 254 { return "\u{fe}" }
+    if value == 255 { return "\u{ff}" }
+    if value == 402 { return "\u{192}" }
+    if value == 8211 { return "\u{2013}" }
+    if value == 8212 { return "\u{2014}" }
+    if value == 8216 { return "\u{2018}" }
+    if value == 8217 { return "\u{2019}" }
+    if value == 8218 { return "\u{201a}" }
+    if value == 8220 { return "\u{201c}" }
+    if value == 8221 { return "\u{201d}" }
+    if value == 8222 { return "\u{201e}" }
+    if value == 8224 { return "\u{2020}" }
+    if value == 8225 { return "\u{2021}" }
+    if value == 8226 { return "\u{2022}" }
+    if value == 8230 { return "\u{2026}" }
+    if value == 8240 { return "\u{2030}" }
+    if value == 8249 { return "\u{2039}" }
+    if value == 8250 { return "\u{203a}" }
+    if value == 8260 { return "\u{2044}" }
+    if value == 8364 { return "\u{20ac}" }
+    if value == 8472 { return "\u{2118}" }
+    if value == 8465 { return "\u{2111}" }
+    if value == 8476 { return "\u{211c}" }
+    if value == 8501 { return "\u{2135}" }
+    if value == 8592 { return "\u{2190}" }
+    if value == 8593 { return "\u{2191}" }
+    if value == 8594 { return "\u{2192}" }
+    if value == 8595 { return "\u{2193}" }
+    if value == 8596 { return "\u{2194}" }
+    if value == 8629 { return "\u{21b5}" }
+    if value == 8656 { return "\u{21d0}" }
+    if value == 8657 { return "\u{21d1}" }
+    if value == 8658 { return "\u{21d2}" }
+    if value == 8659 { return "\u{21d3}" }
+    if value == 8660 { return "\u{21d4}" }
+    if value == 8704 { return "\u{2200}" }
+    if value == 8706 { return "\u{2202}" }
+    if value == 8707 { return "\u{2203}" }
+    if value == 8709 { return "\u{2205}" }
+    if value == 8711 { return "\u{2207}" }
+    if value == 8712 { return "\u{2208}" }
+    if value == 8713 { return "\u{2209}" }
+    if value == 8715 { return "\u{220b}" }
+    if value == 8719 { return "\u{220f}" }
+    if value == 8721 { return "\u{2211}" }
+    if value == 8722 { return "\u{2212}" }
+    if value == 8727 { return "\u{2217}" }
+    if value == 8730 { return "\u{221a}" }
+    if value == 8733 { return "\u{221d}" }
+    if value == 8734 { return "\u{221e}" }
+    if value == 8736 { return "\u{2220}" }
+    if value == 8743 { return "\u{2227}" }
+    if value == 8744 { return "\u{2228}" }
+    if value == 8745 { return "\u{2229}" }
+    if value == 8746 { return "\u{222a}" }
+    if value == 8747 { return "\u{222b}" }
+    if value == 8756 { return "\u{2234}" }
+    if value == 8764 { return "\u{223c}" }
+    if value == 8773 { return "\u{2245}" }
+    if value == 8776 { return "\u{2248}" }
+    if value == 8800 { return "\u{2260}" }
+    if value == 8801 { return "\u{2261}" }
+    if value == 8804 { return "\u{2264}" }
+    if value == 8805 { return "\u{2265}" }
+    if value == 8834 { return "\u{2282}" }
+    if value == 8835 { return "\u{2283}" }
+    if value == 8836 { return "\u{2284}" }
+    if value == 8838 { return "\u{2286}" }
+    if value == 8839 { return "\u{2287}" }
+    if value == 8853 { return "\u{2295}" }
+    if value == 8855 { return "\u{2297}" }
+    if value == 8869 { return "\u{22a5}" }
+    if value == 8901 { return "\u{22c5}" }
+    if value == 8968 { return "\u{2308}" }
+    if value == 8969 { return "\u{2309}" }
+    if value == 8970 { return "\u{230a}" }
+    if value == 8971 { return "\u{230b}" }
+    if value == 9001 { return "\u{2329}" }
+    if value == 9002 { return "\u{232a}" }
+    if value == 9674 { return "\u{25ca}" }
+    if value == 9824 { return "\u{2660}" }
+    if value == 9827 { return "\u{2663}" }
+    if value == 9829 { return "\u{2665}" }
+    if value == 9830 { return "\u{2666}" }
+    return none
+}
+
+// Decodifica as entidades HTML mais comuns (`&amp;`, `&#39;`, `&eacute;`).
+// Números ou nomes que a tabela não conhece ficam como estão.
+pub fn html_unescape(text: str): str {
+    if !text.has("&") {
+        return text
+    }
+    let parts = text.split("&")
+    var out = parts[0]
+    var k = 1
+    while k < parts.length {
+        let part = parts[k]
+        let semi = part.index_of(";") ?? -1
+        if semi <= 0 {
+            out = out + "&" + part
+            k = k + 1
+            continue
+        }
+        let name = part.slice(0, semi)
+        let tail = part.slice(semi + 1, part.length)
+        var decoded: str? = none
+        if name.starts_with("#") {
+            let digits = name.slice(1, name.length)
+            if digits.starts_with("x") or digits.starts_with("X") {
+                decoded = decode_number(digits.slice(1, digits.length), true)
+            } else {
+                decoded = decode_number(digits, false)
+            }
+        } else {
+            decoded = named_entity(name)
+        }
+        if let value = decoded {
+            out = out + value + tail
+        } else {
+            out = out + "&" + part
+        }
+        k = k + 1
+    }
+    return out
+}
+
+pub fn html_escape(text: str, quote: bool): str {
+    var out = text.replace("&", "&amp;")
+    out = out.replace("<", "&lt;")
+    out = out.replace(">", "&gt;")
+    if quote {
+        out = out.replace("\"", "&quot;")
+        out = out.replace("'", "&#39;")
+    }
+    return out
+}
+
+// O que o gerador faz com texto de template: normaliza entidades e escapa.
+pub fn escape_text(value: str): str {
+    return html_escape(html_unescape(value), false)
+}
+
+pub fn escape_attribute(value: str): str {
+    return html_escape(html_unescape(value), true)
+}
+
+// -- string Jabu ------------------------------------------------------------
+
+// Escapa um valor para virar literal de string no código gerado.
+pub fn jabu_string(value: str): str {
+    let chars = value.chars()
+    var out = "\""
+    for c in chars {
+        if c == "\\" {
+            out = out + "\\\\"
+        } else if c == "\"" {
+            out = out + "\\\""
+        } else if c == "\n" {
+            out = out + "\\n"
+        } else if c == "\r" {
+            out = out + "\\r"
+        } else if c == "\t" {
+            out = out + "\\t"
+        } else if c == "\{" {
+            out = out + "\\\{"
+        } else if c == "\}" {
+            out = out + "\\\}"
+        } else {
+            out = out + c
+        }
+    }
+    return out + "\""
+}
+
+// Expressões de template viram conteúdo de interpolação: sem quebra de linha.
+pub fn flatten(expression: str): str {
+    let chars = expression.chars()
+    var out: [str] = []
+    var i = 0
+    while i < chars.length {
+        let c = chars[i]
+        if c == "\n" or c == "\r" {
+            out.add(" ")
+            while i < chars.length and (chars[i] == "\n" or chars[i] == "\r") {
+                i = i + 1
+            }
+        } else {
+            out.add(c)
+            i = i + 1
+        }
+    }
+    return out.join("").trim()
+}
+
+// -- AST --------------------------------------------------------------------
+
+pub fn is_component(name: str): bool {
+    if name == "" { return false }
+    let c = name.slice(0, 1)
+    return c == c.upper() and c != c.lower()
+}
+
+pub fn has_content(children: [Node]): bool {
+    for child in children {
+        if child.kind != "text" {
+            return true
+        }
+        if child.value.trim() != "" {
+            return true
+        }
+    }
+    return false
+}
+
+pub fn is_void_element(name: str): bool {
+    if is_component(name) {
+        return false
+    }
+    let n = name.lower()
+    if n == "area" or n == "base" or n == "br" or n == "col" { return true }
+    if n == "embed" or n == "hr" or n == "img" or n == "input" { return true }
+    if n == "link" or n == "meta" or n == "param" or n == "source" { return true }
+    if n == "track" or n == "wbr" { return true }
+    return false
+}
+
+pub fn is_script_or_style(name: str): bool {
+    let n = name.lower()
+    return n == "script" or n == "style"
+}
+
+pub fn is_url_attribute(name: str): bool {
+    let n = name.lower()
+    if n == "href" or n == "src" or n == "action" or n == "formaction" { return true }
+    if n == "poster" or n == "xlink:href" { return true }
+    if n == "hx-get" or n == "hx-post" or n == "hx-put" { return true }
+    if n == "hx-patch" or n == "hx-delete" { return true }
+    return false
+}
+
+pub fn is_module_name(base: str): bool {
+    return base == "jabux" or base == "jabu_htmx"
+}
+
+// -- caminhos de módulo -----------------------------------------------------
+
+pub fn clean_module_path(path: str): str {
+    var clean = path.replace("\\", "/")
+    while clean.ends_with("/") {
+        clean = clean.slice(0, clean.length - 1)
+    }
+    if clean.ends_with(".jabu") {
+        clean = clean.slice(0, clean.length - 5)
+    }
+    return clean
+}
+
+pub fn module_basename(path: str): str {
+    let clean = clean_module_path(path)
+    let parts = clean.split("/")
+    return parts[parts.length - 1]
+}
+
+pub fn import_line(path: str, helper: str): str {
+    if path.has("/") {
+        return "import \"" + path + "\": " + helper
+    }
+    return "import " + path + ": " + helper
+}
+
+pub fn join_parts(parts: [str]): str {
+    if parts.length == 0 {
+        return "\"\""
+    }
+    if parts.length == 1 {
+        return parts[0]
+    }
+    return "(" + parts.join(" + ") + ")"
+}

@@ -1,0 +1,209 @@
+import jabu/fs
+import "../compiler/text": is_ident_start, is_ident_part, jabu_string
+
+pub struct PageRoute {
+    route: str
+    module: str
+    static_segments: int = 0
+}
+
+fn join_path(left: str, right: str): str {
+    if left == "" or left == "." {
+        return right
+    }
+    if left.ends_with("/") or left.ends_with("\\") {
+        return left + right
+    }
+    return left + "/" + right
+}
+
+fn valid_parameter(name: str): bool {
+    let chars = name.chars()
+    if chars.length == 0 or !is_ident_start(chars[0]) {
+        return false
+    }
+    var i = 1
+    while i < chars.length {
+        if !is_ident_part(chars[i]) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn route_shape(route: str): str {
+    var shape = ""
+    for segment in route.split("/") {
+        if segment == "" {
+            continue
+        }
+        shape = shape + "/"
+        if segment.starts_with(":") {
+            shape = shape + ":"
+        } else {
+            shape = shape + segment
+        }
+    }
+    if shape == "" {
+        return "/"
+    }
+    return shape
+}
+
+fn route_for_file(relative: str): str ! str {
+    var path = relative.replace("\\", "/")
+    if !path.ends_with(".jabux") {
+        return error("página precisa usar a extensão .jabux: {relative}")
+    }
+    path = path.slice(0, path.length - ".jabux".length)
+    let parts = path.split("/")
+    var route = ""
+    var parameters: [str] = []
+    for i, original in parts {
+        if original == "" {
+            continue
+        }
+        if original == "index" and i == parts.length - 1 {
+            continue
+        }
+        var segment = original
+        if original.starts_with("[") or original.ends_with("]") {
+            if !original.starts_with("[") or !original.ends_with("]") or original.length < 3 {
+                return error("segmento dinâmico inválido em '{relative}': {original}")
+            }
+            let parameter = original.slice(1, original.length - 1)
+            if parameter.starts_with("...") {
+                return error("rotas catch-all ainda não são suportadas: {relative}; use um segmento [id]")
+            }
+            if !valid_parameter(parameter) {
+                return error("parâmetro de rota inválido em '{relative}': {parameter}")
+            }
+            if parameters.has(parameter) {
+                return error("parâmetro de rota repetido em '{relative}': {parameter}")
+            }
+            parameters.add(parameter)
+            segment = ":" + parameter
+        } else {
+            if original.has("[") or original.has("]") {
+                return error("segmento dinâmico inválido em '{relative}': {original}")
+            }
+        }
+        route = route + "/" + segment
+    }
+    if route == "" {
+        route = "/"
+    }
+    return route
+}
+
+fn collect_pages(
+    pages_path: str,
+    current_directory: str,
+    relative_directory: str,
+    routes: [PageRoute]
+): [PageRoute] ! str {
+    let names = fs.list(current_directory) catch e {
+        return error("não consegui listar páginas em {current_directory}: {e}")
+    }
+    var collected = routes
+    for filename in names {
+        let full_path = join_path(current_directory, filename)
+        if fs.is_folder(full_path) {
+            if !filename.starts_with(".") and filename != "build" {
+                var child_relative = filename
+                if relative_directory != "" {
+                    child_relative = relative_directory + "/" + filename
+                }
+                collected = collect_pages(pages_path, full_path, child_relative, collected)?
+            }
+        } else if filename.ends_with(".jabux") {
+            var relative = filename
+            if relative_directory != "" {
+                relative = relative_directory + "/" + filename
+            }
+            let route = route_for_file(relative)?
+            let module = pages_path.replace("\\", "/") + "/" + relative.slice(0, relative.length - ".jabux".length)
+            for existing in collected {
+                if route_shape(existing.route) == route_shape(route) {
+                    return error("duas páginas geram rotas conflitantes: '{existing.route}' e '{route}'")
+                }
+            }
+            let route_parts = route.split("/")
+            var static_segments = 0
+            for segment in route_parts {
+                if segment != "" and !segment.starts_with(":") {
+                    static_segments = static_segments + 1
+                }
+            }
+            collected.add(PageRoute {
+                route: route,
+                module: module,
+                static_segments: static_segments,
+            })
+        }
+    }
+    return collected
+}
+
+fn sort_routes(routes: [PageRoute]): [PageRoute] {
+    var sorted = routes
+    var i = 1
+    while i < sorted.length {
+        let current = sorted[i]
+        var j = i
+        while j > 0 and current.static_segments > sorted[j - 1].static_segments {
+            sorted[j] = sorted[j - 1]
+            j = j - 1
+        }
+        sorted[j] = current
+        i = i + 1
+    }
+    return sorted
+}
+
+pub fn generate(root: str, pages_path: str): int ! str {
+    if pages_path == "" {
+        return 0
+    }
+    let pages_directory = join_path(root, pages_path)
+    if !fs.exists(pages_directory) {
+        return 0
+    }
+    if !fs.is_folder(pages_directory) {
+        return error("diretório de páginas não é uma pasta: {pages_directory}")
+    }
+    var routes: [PageRoute] = []
+    routes = collect_pages(pages_path, pages_directory, "", routes)?
+    if routes.length == 0 {
+        return 0
+    }
+    routes = sort_routes(routes)
+
+    var source = "import jabu/http: get, serve\nimport jabu/env\n"
+    var index = 0
+    for route in routes {
+        source = source + "import " + jabu_string(route.module) + " as JxPage{index}\n"
+        index = index + 1
+    }
+    source = source + "\nfn main() \{\n"
+    source = source + "    let porta = (env.get(\"PORT\") ?? \"8080\").to_int() catch 8080\n"
+    source = source + "    let rotas = [\n"
+    index = 0
+    for route in routes {
+        source = source + "        get(" + jabu_string(route.route) + ", JxPage{index}.page),\n"
+        index = index + 1
+    }
+    source = source + "    ]\n"
+    source = source + "    serve(porta, rotas) catch e \{\n"
+    source = source + "        print(\"servidor parou: \{e\}\")\n"
+    source = source + "    \}\n"
+    source = source + "\}\n"
+
+    let output = join_path(root, "build/main.jabu")
+    fs.write(output, source) catch e {
+        return error("não consegui escrever a entrada de páginas {output}: {e}")
+    }
+    print("rotas geradas: {routes.length} -> {output}")
+    return routes.length
+}

@@ -1,0 +1,8 @@
+import "../forms": parse_form
+
+fn main() {
+    let f = parse_form("nome=Ana+Maria&email=a%40b.com&ok")
+    print(f["nome"])
+    print(f["email"])
+    print(f.has("ok"))
+}

@@ -1,0 +1,186 @@
+// Compilação: varre o arquivo, gera o substituto de cada template e
+// remonta o código. Porta fiel de `compile_source` do compilador Python.
+
+import "ast": CompileError, Found
+import "text": join_range, is_space, is_ident_part, skip_comment, skip_string
+import "find": find_templates
+import "sig": function_parameters, merge_imported_functions, plan_escape, plan_response_html, insert_import
+import "codegen": Gen, render_expression, render_statement
+
+// Um trecho do arquivo original e o texto que o substitui.
+struct Replacement {
+    start: int
+    end: int
+    text: str
+}
+
+// Início da linha que contém `position` (depois do `\n` anterior).
+fn line_start_before(chars: [str], position: int): int {
+    var i = position - 1
+    while i >= 0 {
+        if chars[i] == "\n" {
+            return i + 1
+        }
+        i = i - 1
+    }
+    return 0
+}
+
+// O texto é só espaço/tabulação? (vazio = não)
+fn all_space(text: str): bool {
+    let chars = text.chars()
+    for c in chars {
+        if !is_space(c) {
+            return false
+        }
+    }
+    return true
+}
+
+fn is_response_return(source: str, position: int, found: [Found]): bool {
+    let chars = source.chars()
+    if position + 6 > chars.length or join_range(chars, position, position + 6) != "return" {
+        return false
+    }
+    var candidate = -1
+    var index = 0
+    var template_index = 0
+    while index < position {
+        if template_index < found.length {
+            let template = found[template_index]
+            if index == template.template_start and template.end > index {
+                index = template.end
+                template_index = template_index + 1
+                continue
+            }
+            if template.end <= index {
+                template_index = template_index + 1
+                continue
+            }
+        }
+        let comment_end = skip_comment(chars, index)
+        if comment_end != index {
+            index = comment_end
+            continue
+        }
+        if chars[index] == "\"" or chars[index] == "'" {
+            index = skip_string(chars, index)
+            continue
+        }
+        if index + 1 < position and chars[index] == "f" and chars[index + 1] == "n" {
+            let before_ok = index == 0 or !is_ident_part(chars[index - 1])
+            let after_ok = index + 2 >= chars.length or !is_ident_part(chars[index + 2])
+            if before_ok and after_ok {
+                candidate = index
+                index = index + 2
+                continue
+            }
+        }
+        index = index + 1
+    }
+    if candidate < 0 {
+        return false
+    }
+
+    var compact = ""
+    index = candidate
+    while index < position and chars[index] != "\{" {
+        if !is_space(chars[index]) {
+            compact = compact + chars[index]
+        }
+        index = index + 1
+    }
+    return compact.has("):Response")
+}
+
+// Pasta do arquivo (vazio = o próprio diretório de onde o comando
+// rodou), como o `.parent` do Python.
+fn parent_dir(path: str): str {
+    let chars = path.chars()
+    var i = chars.length - 1
+    while i >= 0 {
+        if chars[i] == "/" or chars[i] == "\\" {
+            return path.slice(0, i)
+        }
+        i = i - 1
+    }
+    return ""
+}
+
+// Compila o código `.jabux` para Jabu puro.
+//
+// `source_path` permite resolver `import`s relativos (para pegar as
+// assinaturas dos componentes importados); `module_path` é o caminho
+// usado no import automático de `escape_html`, quando for preciso.
+pub fn compile_source(source: str, source_path: str, module_path: str): str ! CompileError {
+    var functions = function_parameters(source)?
+    let local_functions = functions
+    if source_path != "" {
+        let base_dir = parent_dir(source_path)
+        functions = merge_imported_functions(source, base_dir, functions)?
+    }
+
+    let plan = plan_escape(source, module_path, "escape_html")
+    let url_plan = plan_escape(source, module_path, "safe_url")
+    let response_html = plan_response_html(source)
+    var response_html_used = false
+    var gen = Gen {
+        functions: functions,
+        escape: plan.reference,
+        safe_url: url_plan.reference,
+        source: source,
+        local_functions: local_functions,
+    }
+
+    // gera primeiro (em ordem), aplica depois (de trás pra frente)
+    let chars = source.chars()
+    var replacements: [Replacement] = []
+    let found = find_templates(chars)?
+    for f in found {
+        var text = ""
+        if f.mode == "statement" {
+            let line_start = line_start_before(chars, f.statement_start)
+            let indent = join_range(chars, line_start, f.statement_start)
+            var base_indent = ""
+            if indent != "" and all_space(indent) {
+                base_indent = indent
+            }
+            var prefix = join_range(chars, f.statement_start, f.template_start)
+            let wrap_response = is_response_return(source, f.statement_start, found)
+            if wrap_response {
+                prefix = prefix + response_html.reference + "(200, "
+                response_html_used = true
+            }
+            let r = render_statement(f.node, gen, prefix, base_indent)?
+            text = r.text
+            if wrap_response {
+                text = text + ")"
+            }
+            gen = r.gen
+        } else {
+            let r = render_expression(f.node, gen)?
+            text = r.text
+            gen = r.gen
+        }
+        replacements.add(Replacement { start: f.statement_start, end: f.end, text: text })
+    }
+
+    var result = source
+    var i = replacements.length - 1
+    while i >= 0 {
+        let rp = replacements[i]
+        result = result.slice(0, rp.start) + rp.text + result.slice(rp.end, result.length)
+        i = i - 1
+    }
+
+    if url_plan.inject != "" and gen.safe_url_used {
+        result = insert_import(result, url_plan.inject)
+    }
+    if plan.inject != "" and gen.escape_used {
+        result = insert_import(result, plan.inject)
+    }
+    if response_html_used and response_html.inject != "" {
+        result = insert_import(result, response_html.inject)
+    }
+    return result
+}

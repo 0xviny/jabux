@@ -1,0 +1,302 @@
+import jabu/env
+import jabu/fs
+import jabu/json
+import "compiler/ast": CompileError
+import "compiler/compile": compile_source
+import "cli/config": ProjectConfig, load
+import "cli/components": prepare
+import "cli/pages": generate
+
+fn join_path(directory: str, name: str): str {
+    if name == "" {
+        return directory
+    }
+    if directory == "" or directory == "." {
+        return name
+    }
+    if directory.ends_with("/") or directory.ends_with("\\") {
+        return directory + name
+    }
+    return directory + "/" + name
+}
+
+fn parent_path(path: str): str {
+    let normalized = path.replace("\\", "/")
+    let parts = normalized.split("/")
+    if parts.length < 2 {
+        return ""
+    }
+    var parent = ""
+    var i = 0
+    while i < parts.length - 1 {
+        if parts[i] != "" {
+            if parent != "" {
+                parent = parent + "/"
+            }
+            parent = parent + parts[i]
+        }
+        i = i + 1
+    }
+    return parent
+}
+
+fn module_path_for(root: str, relative_directory: str): str {
+    if !fs.exists(join_path(root, "jabux.jabu")) {
+        return "jabux"
+    }
+    if relative_directory == "" {
+        return "jabux"
+    }
+    let parts = relative_directory.split("/")
+    var path = ""
+    for part in parts {
+        if part != "" {
+            path = path + "../"
+        }
+    }
+    return path + "jabux"
+}
+
+fn ignored_directory(name: str): bool {
+    return name == "build" or name == "jabu_modules" or name == "node_modules" or name == "tests" or name == "docs" or name == "registry" or name.starts_with(".")
+}
+
+fn ensure_parent(path: str): bool {
+    let parent = parent_path(path)
+    if parent == "" {
+        return true
+    }
+    fs.make_folder(parent) catch e {
+        print("jabux: não consegui criar {parent}: {e}")
+        return false
+    }
+    return true
+}
+
+fn report_compile_error(path: str, source: str, error: CompileError) {
+    let chars = source.chars()
+    var line = 1
+    var column = 1
+    var i = 0
+    while i < error.position and i < chars.length {
+        if chars[i] == "\n" {
+            line = line + 1
+            column = 1
+        } else {
+            column = column + 1
+        }
+        i = i + 1
+    }
+    print("{path}:{line}:{column}: erro: {error.message}")
+}
+
+fn copy_jabu_file(source_path: str, output_path: str): bool {
+    let source = fs.read(source_path) catch e {
+        print("jabux: não consegui ler {source_path}: {e}")
+        return false
+    }
+    if !ensure_parent(output_path) {
+        return false
+    }
+    fs.write(output_path, source) catch e {
+        print("jabux: não consegui escrever {output_path}: {e}")
+        return false
+    }
+    return true
+}
+
+fn compile_jabux_file(root: str, relative_directory: str, filename: str, config: ProjectConfig): bool {
+    let relative_path = join_path(relative_directory, filename)
+    let source_path = join_path(root, relative_path)
+    let output_name = filename.slice(0, filename.length - ".jabux".length) + ".jabu"
+    let output_path = join_path(root, join_path("build", join_path(relative_directory, output_name)))
+    let original = fs.read(source_path) catch e {
+        print("jabux: não consegui ler {source_path}: {e}")
+        return false
+    }
+    let prepared = prepare(original, root, relative_directory, filename, config.components) catch e {
+        print("jabux: {e}")
+        return false
+    }
+    let module_path = module_path_for(root, relative_directory)
+    let generated = compile_source(prepared.source, source_path, module_path) catch e {
+        report_compile_error(source_path, prepared.source, e)
+        return false
+    }
+    if !ensure_parent(output_path) {
+        return false
+    }
+    fs.write(output_path, generated) catch e {
+        print("jabux: não consegui escrever {output_path}: {e}")
+        return false
+    }
+    print("compilado {source_path} -> {output_path}")
+    return true
+}
+
+fn build_directory(root: str, relative_directory: str, config: ProjectConfig): bool {
+    let directory = join_path(root, relative_directory)
+    let names = fs.list(directory) catch e {
+        print("jabux: não consegui listar {directory}: {e}")
+        return false
+    }
+    var ok = true
+    for name in names {
+        let relative_path = join_path(relative_directory, name)
+        let source_path = join_path(root, relative_path)
+        if fs.is_folder(source_path) {
+            if !ignored_directory(name) {
+                ok = build_directory(root, relative_path, config) and ok
+            }
+        } else if name.ends_with(".jabux") {
+            ok = compile_jabux_file(root, relative_directory, name, config) and ok
+        } else if name.ends_with(".jabu") {
+            let output_path = join_path(root, join_path("build", relative_path))
+            ok = copy_jabu_file(source_path, output_path) and ok
+        }
+    }
+    return ok
+}
+
+fn package_version(): str {
+    let installed = fs.read("jabu_modules/jabux/jabu.json") catch ""
+    var manifest = installed
+    if manifest == "" {
+        manifest = fs.read("jabu.json") catch e {
+            print("jabux: não consegui ler o manifesto do pacote: {e}")
+            return ""
+        }
+    }
+    let parsed = json.parse(manifest) catch e {
+        print("jabux: manifesto inválido: {e}")
+        return ""
+    }
+    return json.text(parsed, "version") ?? ""
+}
+
+fn create_project(path: str): bool {
+    if fs.exists(path) {
+        if !fs.is_folder(path) {
+            print("jabux: {path} existe e não é uma pasta")
+            return false
+        }
+        let existing = fs.list(path) catch e {
+            print("jabux: não consegui listar {path}: {e}")
+            return false
+        }
+        if existing.length > 0 {
+            print("jabux: a pasta {path} não está vazia")
+            return false
+        }
+    }
+    fs.make_folder(path) catch e {
+        print("jabux: não consegui criar {path}: {e}")
+        return false
+    }
+
+    let version = package_version()
+    if version == "" {
+        return false
+    }
+    let manifest = "\{\n  \"name\": \"site\",\n  \"version\": \"0.1.0\",\n  \"main\": \"build/main.jabu\",\n  \"dependencies\": \{\n    \"jabux\": \"{version}\"\n  \}\n\}\n"
+    let config_source = "import \"jabux/config\": Config\n\npub fn config(): Config \{\n    return Config \{\n        pages: \"pages\",\n        components: \"components\",\n        public: \"public\",\n    \}\n\}\n"
+    let page_source = "import jabu/http: Request, Response\n\npub fn page(req: Request): Response \{\n    let nome = req.query.get(\"nome\") ?? \"mundo\"\n    return <html><head><title>Meu site JabuX</title></head><body><Welcome nome=\{nome\} /></body></html>\n\}\n"
+    let component_source = "pub fn Welcome(nome: str): str \{\n    return <h1>Olá, \{nome\}! Seu projeto JabuX está no ar.</h1>\n\}\n"
+    let gitignore = "build/\njabu_modules/\nnode_modules/\n.env\n.env.*\n!.env.example\n"
+    let env_example = "PORT=8080\n"
+    if !write_project_file(path, "jabu.json", manifest) {
+        return false
+    }
+    if !write_project_file(path, "jabux.config.jabu", config_source) {
+        return false
+    }
+    if !write_project_file(path, "pages/index.jabux", page_source) {
+        return false
+    }
+    if !write_project_file(path, "components/Welcome.jabux", component_source) {
+        return false
+    }
+    if !write_project_file(path, ".gitignore", gitignore) {
+        return false
+    }
+    if !write_project_file(path, ".env.example", env_example) {
+        return false
+    }
+    if !make_project_folder(path, "public") {
+        return false
+    }
+    print("projeto criado em {path}")
+    print("próximos passos:")
+    print("  cd {path}")
+    print("  jabu install")
+    print("  jabu run jabu_modules/jabux/bin/jabux.jabu build .")
+    print("  jabu run build/main.jabu")
+    return true
+}
+
+fn make_project_folder(root: str, relative: str): bool {
+    let directory = join_path(root, relative)
+    fs.make_folder(directory) catch e {
+        print("jabux: não consegui criar {directory}: {e}")
+        return false
+    }
+    return true
+}
+
+fn write_project_file(root: str, filename: str, contents: str): bool {
+    let path = join_path(root, filename)
+    if !ensure_parent(path) {
+        return false
+    }
+    fs.write(path, contents) catch e {
+        print("jabux: não consegui escrever {path}: {e}")
+        return false
+    }
+    return true
+}
+
+pub fn run(): ! str {
+    let args = env.args()
+    if args.length == 0 {
+        return error("uso: jabu run <caminho>/bin/jabux.jabu <new|build> [pasta]")
+    }
+
+    let command = args[0]
+    if command == "build" {
+        var root = "."
+        if args.length > 1 {
+            root = args[1]
+        }
+        if !fs.is_folder(root) {
+            return error("jabux: pasta não encontrada: {root}")
+        }
+        let config = load(root) catch e {
+            return error("jabux: configuração inválida: {e}")
+        }
+        if config.pages != "" and fs.exists(join_path(root, config.pages)) and fs.exists(join_path(root, "main.jabux")) {
+            return error("jabux: não misture pages/ com main.jabux; use apenas páginas por arquivo ou uma entrada manual")
+        }
+        if build_directory(root, "", config) {
+            let page_count = generate(root, config.pages) catch e {
+                return error("jabux: erro ao gerar rotas: {e}")
+            }
+            print("build concluído em {root}/build")
+            if page_count > 0 {
+                print("inicie com: jabu run {root}/build/main.jabu")
+            }
+        } else {
+            return error("jabux: build terminou com erros")
+        }
+        return
+    }
+    if command == "new" {
+        if args.length < 2 {
+            return error("uso: jabu run jabu_modules/jabux/bin/jabux.jabu new <pasta>")
+        }
+        if !create_project(args[1]) {
+            return error("jabux: não consegui criar o projeto")
+        }
+        return
+    }
+    return error("jabux: comando desconhecido: {command}")
+}

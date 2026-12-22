@@ -1,0 +1,486 @@
+// Geração de código: o AST do template vira Jabu puro. Porta fiel de
+// `_render_expression`, `_render_statements`, `_component_call`,
+// `_element_statements`, `_render_statement` e helpers do compilador
+// Python.
+//
+// O gerador é funcional: na Jabu os parâmetros são imutáveis, então o
+// estado (o `Codegen` do Python) viaja como `Gen`, que cada função
+// devolve junto com o resultado.
+
+import "ast": Node, Attr, CompileError
+import "text": escape_text, escape_attribute, jabu_string, flatten
+import "text": is_component, has_content, is_void_element, is_url_attribute
+import "text": join_parts, html_unescape
+import "sig": raw_inner, inside_children_component
+
+// Estado do gerador: assinaturas conhecidas (local + importadas), como
+// chamar os helpers de escape e o contador de acumuladores.
+pub struct Gen {
+    functions: {str: [str]} = {}
+    escape: str = "escape_html"
+    safe_url: str = "safe_url"
+    escape_used: bool = false
+    safe_url_used: bool = false
+    builders: int = 0
+    source: str = ""
+    local_functions: {str: [str]} = {}
+}
+
+// O texto gerado e o gerador atualizado.
+pub struct Rendered {
+    text: str
+    gen: Gen
+}
+
+// As linhas geradas em modo frase e o gerador atualizado.
+pub struct Stmts {
+    lines: [str]
+    gen: Gen
+}
+
+// O call de componente e as linhas do acumulador aninhado (que vêm
+// antes do `.add`), mais o gerador atualizado.
+pub struct CallOut {
+    text: str
+    lines: [str]
+    gen: Gen
+}
+
+fn err(message: str, position: int): CompileError {
+    return CompileError { message: message, position: position }
+}
+
+// Próximo acumulador: `__jx0`, `__jx1`, ...
+fn new_builder(gen: Gen): Rendered {
+    var g = gen
+    let name = "__jx{g.builders}"
+    g.builders = g.builders + 1
+    return Rendered { text: name, gen: g }
+}
+
+// Indentação de um nível: quatro espaços por nível.
+fn pad_of(level: int): str {
+    var pad = ""
+    var i = 0
+    while i < level {
+        pad = pad + "    "
+        i = i + 1
+    }
+    return pad
+}
+
+fn contains(names: [str], name: str): bool {
+    for n in names {
+        if n == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn has_attr(node: Node, name: str): bool {
+    for attribute in node.attributes {
+        if attribute.name == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn find_attr(node: Node, name: str): Attr? {
+    for attribute in node.attributes {
+        if attribute.name == name {
+            return attribute
+        }
+    }
+    return none
+}
+
+// -- expressões -------------------------------------------------------------
+
+// Valor de `{...}` como conteúdo de texto: `children` cru quando o
+// componente atual tem esse parâmetro, `raw(...)` cru, e o resto
+// escapado na hora.
+fn expression_value(value: str, position: int, gen: Gen): Rendered {
+    if value == "children" and inside_children_component(gen.source.chars(), position, gen.local_functions) {
+        return Rendered { text: "children", gen: gen }
+    }
+    if let inner = raw_inner(value) {
+        return Rendered { text: inner, gen: gen }
+    }
+    var g = gen
+    g.escape_used = true
+    return Rendered { text: g.escape + "(\"\{" + flatten(value) + "\}\")", gen: g }
+}
+
+// Valor `{...}` de um atributo HTML: escapado, e URL também é filtrada.
+fn element_attribute(attribute: Attr, gen: Gen): Rendered {
+    if let inner = raw_inner(attribute.value) {
+        return Rendered { text: inner, gen: gen }
+    }
+    var g = gen
+    g.escape_used = true
+    var value = "\"\{" + flatten(attribute.value) + "\}\""
+    if is_url_attribute(attribute.name) {
+        g.safe_url_used = true
+        value = g.safe_url + "(" + value + ")"
+    }
+    return Rendered { text: g.escape + "(" + value + ")", gen: g }
+}
+
+// Prop de componente: expressão direta, ou texto fixo já desentescapado.
+fn attribute_value(attribute: Attr): str {
+    if attribute.is_expr {
+        return flatten(attribute.value)
+    }
+    return jabu_string(html_unescape(attribute.value))
+}
+
+// Modo expressão: o template vira uma expressão Jabu.
+pub fn render_expression(node: Node, gen: Gen): Rendered ! CompileError {
+    let kind = node.kind
+    if kind == "text" {
+        return Rendered { text: jabu_string(escape_text(node.value)), gen: gen }
+    }
+    if kind == "raw" {
+        return Rendered { text: jabu_string(node.value), gen: gen }
+    }
+    if kind == "expr" {
+        return expression_value(node.value, node.position, gen)
+    }
+    if kind == "fragment" {
+        var parts: [str] = []
+        var g = gen
+        for child in node.children {
+            let r = render_expression(child, g)?
+            parts.add(r.text)
+            g = r.gen
+        }
+        return Rendered { text: join_parts(parts), gen: g }
+    }
+    if kind == "if" or kind == "for" {
+        return error(err(
+            "\{\{if\}\} e \{for\} só funcionam quando o template é a frase inteira: use `let x = <...>` ou `return <...>`",
+            node.position
+        ))
+    }
+    if is_component(node.name) {
+        return component_expression(node, gen)
+    }
+    return element_expression(node, gen)
+}
+
+// Elemento HTML como expressão: monta as partes e junta com `+`.
+fn element_expression(node: Node, gen: Gen): Rendered ! CompileError {
+    var parts: [str] = [jabu_string("<" + node.name)]
+    var g = gen
+    for attribute in node.attributes {
+        if !attribute.has_value {
+            parts.add(jabu_string(" " + attribute.name))
+        } else if !attribute.is_expr {
+            let safe = escape_attribute(attribute.value)
+            parts.add(jabu_string(" " + attribute.name + "=\"" + safe + "\""))
+        } else {
+            parts.add(jabu_string(" " + attribute.name + "=\""))
+            let r = element_attribute(attribute, g)
+            parts.add(r.text)
+            g = r.gen
+            parts.add(jabu_string("\""))
+        }
+    }
+    if node.self_closing {
+        parts.add(jabu_string("/>"))
+        return Rendered { text: join_parts(parts), gen: g }
+    }
+    parts.add(jabu_string(">"))
+    for child in node.children {
+        let r = render_expression(child, g)?
+        parts.add(r.text)
+        g = r.gen
+    }
+    if !is_void_element(node.name) {
+        parts.add(jabu_string("</" + node.name + ">"))
+    }
+    return Rendered { text: join_parts(parts), gen: g }
+}
+
+// -- componentes -------------------------------------------------------------
+
+fn component_expression(node: Node, gen: Gen): Rendered ! CompileError {
+    let out = component_call(node, gen, false, "", 0)?
+    return Rendered { text: out.text, gen: out.gen }
+}
+
+// Monta a chamada `Nome(prop=..., ...)` de um componente, validando as
+// props. Em modo frase, os filhos viram um acumulador aninhado e suas
+// linhas voltam em `lines` (antes do `.add`).
+fn component_call(node: Node, gen: Gen, statement: bool, pad: str, level: int): CallOut ! CompileError {
+    if !gen.functions.has(node.name) {
+        return error(err(
+            "componente <{node.name}> desconhecido (defina `fn {node.name}(...)` no mesmo arquivo ou importe o módulo que o define)",
+            node.position
+        ))
+    }
+    let parameters = gen.functions.get(node.name) ?? []
+
+    for attribute in node.attributes {
+        if !attribute.has_value {
+            return error(err("a prop '{attribute.name}' de <{node.name}> precisa de valor", attribute.position))
+        }
+    }
+    for attribute in node.attributes {
+        if !contains(parameters, attribute.name) {
+            return error(err("<{node.name}> não tem a prop '{attribute.name}'", attribute.position))
+        }
+    }
+    var missing: [str] = []
+    for name in parameters {
+        if name != "children" and !has_attr(node, name) {
+            missing.add(name)
+        }
+    }
+    if missing.length > 0 {
+        let missing_text = missing.join(", ")
+        return error(err("<{node.name}> está sem a prop: {missing_text}", node.position))
+    }
+
+    let has_children_param = contains(parameters, "children")
+    let content = has_content(node.children)
+    if content and !has_children_param {
+        return error(err("<{node.name}> não aceita filhos (adicione o parâmetro `children: str` em `fn {node.name}`)", node.position))
+    }
+    if content and has_attr(node, "children") {
+        let children_attr = find_attr(node, "children") ?? Attr { name: "children" }
+        return error(err("<{node.name}>: 'children' vem do conteúdo ou do atributo, não dos dois", children_attr.position))
+    }
+
+    var arguments: [str] = []
+    var extra: [str] = []
+    var g = gen
+    for name in parameters {
+        if name == "children" {
+            if let attribute = find_attr(node, "children") {
+                if attribute.is_expr {
+                    let r = expression_value(attribute.value, attribute.position, g)
+                    g = r.gen
+                    arguments.add(r.text)
+                } else {
+                    arguments.add(jabu_string(escape_text(attribute.value)))
+                }
+            } else if content {
+                if statement {
+                    let b = new_builder(g)
+                    g = b.gen
+                    let nested = b.text
+                    extra.add(pad + "var " + nested + ": [str] = []")
+                    for child in node.children {
+                        let r = render_statements(child, g, nested, level)?
+                        for line in r.lines {
+                            extra.add(line)
+                        }
+                        g = r.gen
+                    }
+                    arguments.add(nested + ".join(\"\")")
+                } else {
+                    var parts: [str] = []
+                    for child in node.children {
+                        let r = render_expression(child, g)?
+                        parts.add(r.text)
+                        g = r.gen
+                    }
+                    arguments.add(join_parts(parts))
+                }
+            } else {
+                arguments.add("\"\"")
+            }
+        } else {
+            let attribute = find_attr(node, name) ?? Attr { name: name }
+            arguments.add(attribute_value(attribute))
+        }
+    }
+    let call = node.name + "(" + arguments.join(", ") + ")"
+    return CallOut { text: call, lines: extra, gen: g }
+}
+
+fn component_statements(node: Node, gen: Gen, builder: str, level: int): Stmts ! CompileError {
+    let pad = pad_of(level)
+    let out = component_call(node, gen, true, pad, level)?
+    var lines = out.lines
+    lines.add(pad + builder + ".add(" + out.text + ")")
+    return Stmts { lines: lines, gen: out.gen }
+}
+
+// -- modo frase --------------------------------------------------------------
+
+// Modo frase: o template vira comandos que acrescentam num acumulador.
+pub fn render_statements(node: Node, gen: Gen, builder: str, level: int): Stmts ! CompileError {
+    let pad = pad_of(level)
+    let kind = node.kind
+    if kind == "text" {
+        return Stmts { lines: [pad + builder + ".add(" + jabu_string(escape_text(node.value)) + ")"], gen: gen }
+    }
+    if kind == "raw" {
+        return Stmts { lines: [pad + builder + ".add(" + jabu_string(node.value) + ")"], gen: gen }
+    }
+    if kind == "expr" {
+        let r = expression_value(node.value, node.position, gen)
+        return Stmts { lines: [pad + builder + ".add(" + r.text + ")"], gen: r.gen }
+    }
+    if kind == "fragment" {
+        var lines: [str] = []
+        var g = gen
+        for child in node.children {
+            let r = render_statements(child, g, builder, level)?
+            for line in r.lines {
+                lines.add(line)
+            }
+            g = r.gen
+        }
+        return Stmts { lines: lines, gen: g }
+    }
+    if kind == "if" or kind == "for" {
+        return control_statements(node, gen, builder, level)
+    }
+    if is_component(node.name) {
+        return component_statements(node, gen, builder, level)
+    }
+    return element_statements(node, gen, builder, level)
+}
+
+// `{if}` e `{for}` viram blocos Jabu no meio do acumulador.
+fn control_statements(node: Node, gen: Gen, builder: str, level: int): Stmts ! CompileError {
+    let pad = pad_of(level)
+    var lines: [str] = []
+    var g = gen
+    if node.kind == "if" {
+        lines.add(pad + "if " + node.condition + " \{")
+        for child in node.then_branch {
+            let r = render_statements(child, g, builder, level + 1)?
+            for line in r.lines {
+                lines.add(line)
+            }
+            g = r.gen
+        }
+        let e = else_statements(node, g, builder, level)?
+        for line in e.lines {
+            lines.add(line)
+        }
+        g = e.gen
+        lines.add(pad + "\}")
+        return Stmts { lines: lines, gen: g }
+    }
+    lines.add(pad + "for " + node.names + " in " + node.iterable + " \{")
+    for child in node.children {
+        let r = render_statements(child, g, builder, level + 1)?
+        for line in r.lines {
+            lines.add(line)
+        }
+        g = r.gen
+    }
+    lines.add(pad + "\}")
+    return Stmts { lines: lines, gen: g }
+}
+
+// Fecha o `if` com `} else {` — ou com `} else if ... {`, encadeado.
+fn else_statements(node: Node, gen: Gen, builder: str, level: int): Stmts ! CompileError {
+    let pad = pad_of(level)
+    var lines: [str] = []
+    var g = gen
+    if !node.has_else {
+        return Stmts { lines: lines, gen: g }
+    }
+    let branch = node.else_branch
+    if branch.length == 1 and branch[0].kind == "if" {
+        let nested = branch[0]
+        lines.add(pad + "\} else if " + nested.condition + " \{")
+        for child in nested.then_branch {
+            let r = render_statements(child, g, builder, level + 1)?
+            for line in r.lines {
+                lines.add(line)
+            }
+            g = r.gen
+        }
+        let e = else_statements(nested, g, builder, level)?
+        for line in e.lines {
+            lines.add(line)
+        }
+        g = e.gen
+        return Stmts { lines: lines, gen: g }
+    }
+    lines.add(pad + "\} else \{")
+    for child in branch {
+        let r = render_statements(child, g, builder, level + 1)?
+        for line in r.lines {
+            lines.add(line)
+        }
+        g = r.gen
+    }
+    return Stmts { lines: lines, gen: g }
+}
+
+// Elemento HTML: parte fixa em pendente, atributo dinâmico força o
+// flush e vai pra linha própria.
+fn element_statements(node: Node, gen: Gen, builder: str, level: int): Stmts ! CompileError {
+    let pad = pad_of(level)
+    var pending = "<" + node.name
+    var lines: [str] = []
+    var g = gen
+    for attribute in node.attributes {
+        if !attribute.has_value {
+            pending = pending + " " + attribute.name
+        } else if !attribute.is_expr {
+            let safe = escape_attribute(attribute.value)
+            pending = pending + " " + attribute.name + "=\"" + safe + "\""
+        } else {
+            pending = pending + " " + attribute.name + "=\""
+            lines.add(pad + builder + ".add(" + jabu_string(pending) + ")")
+            pending = ""
+            let r = element_attribute(attribute, g)
+            lines.add(pad + builder + ".add(" + r.text + ")")
+            g = r.gen
+            pending = "\""
+        }
+    }
+    if node.self_closing {
+        pending = pending + "/>"
+        lines.add(pad + builder + ".add(" + jabu_string(pending) + ")")
+        return Stmts { lines: lines, gen: g }
+    }
+    pending = pending + ">"
+    lines.add(pad + builder + ".add(" + jabu_string(pending) + ")")
+    for child in node.children {
+        let r = render_statements(child, g, builder, level)?
+        for line in r.lines {
+            lines.add(line)
+        }
+        g = r.gen
+    }
+    if !is_void_element(node.name) {
+        lines.add(pad + builder + ".add(" + jabu_string("</" + node.name + ">") + ")")
+    }
+    return Stmts { lines: lines, gen: g }
+}
+
+// Uma frase inteira (`let x = <...>` / `return <...>`): cria o
+// acumulador, desenha o template e devolve a frase montada. A primeira
+// linha fica sem indentação (é a frase original); as demais levam
+// `base_indent`.
+pub fn render_statement(node: Node, gen: Gen, prefix: str, base_indent: str): Rendered ! CompileError {
+    let b = new_builder(gen)
+    var g = b.gen
+    let builder = b.text
+    var lines: [str] = ["var " + builder + ": [str] = []"]
+    let r = render_statements(node, g, builder, 1)?
+    g = r.gen
+    for line in r.lines {
+        lines.add(line)
+    }
+    lines.add(prefix + builder + ".join(\"\")")
+    var out = lines[0]
+    var i = 1
+    while i < lines.length {
+        out = out + "\n" + base_indent + lines[i]
+        i = i + 1
+    }
+    return Rendered { text: out, gen: g }
+}

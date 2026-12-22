@@ -1,0 +1,53 @@
+// Layout e componentes do JabuX.
+//
+// Regra das props: o componente escapa o valor que você passa como atributo.
+// Regra dos filhos: o HTML vem dos templates (que já escapam o texto), então
+// é tratado como confiável — é ele que entra em `children: str`.
+
+import jabux: escape_html, safe_url
+import htmx
+
+// Folha de estilo padrão: tipografia, cartões, botões, campos e modo escuro.
+pub fn base_css(): str {
+    return ":root \{\n  --bg: #f7f7f5;\n  --fg: #1b1b19;\n  --muted: #6c6c66;\n  --accent: #2f6f4f;\n  --border: #e3e3dd;\n  --surface: #ffffff;\n\}\n* \{ box-sizing: border-box; \}\nbody \{\n  margin: 0;\n  background: var(--bg);\n  color: var(--fg);\n  font: 16px/1.6 system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif;\n\}\nmain.container \{\n  max-width: 760px;\n  margin: 0 auto;\n  padding: 2rem 1.25rem 4rem;\n\}\nh1, h2, h3 \{ line-height: 1.25; \}\na \{ color: var(--accent); \}\na:hover \{ text-decoration: underline; \}\ncode \{\n  background: #eceae4;\n  padding: 0.1em 0.35em;\n  border-radius: 4px;\n  font-size: 0.92em;\n\}\n.card \{\n  background: var(--surface);\n  border: 1px solid var(--border);\n  border-radius: 12px;\n  padding: 1.25rem;\n  margin: 1.5rem 0;\n\}\n.card-title \{\n  margin: 0 0 0.75rem;\n  font-size: 0.8rem;\n  font-weight: 600;\n  letter-spacing: 0.06em;\n  text-transform: uppercase;\n  color: var(--muted);\n\}\nbutton, .button \{\n  font: inherit;\n  background: var(--accent);\n  color: #fff;\n  border: 0;\n  border-radius: 8px;\n  padding: 0.55rem 1rem;\n  cursor: pointer;\n\}\nbutton:hover \{ filter: brightness(1.1); \}\ninput, textarea, select \{\n  font: inherit;\n  width: 100%;\n  padding: 0.55rem 0.7rem;\n  border: 1px solid var(--border);\n  border-radius: 8px;\n  background: var(--surface);\n  color: inherit;\n\}\nlabel \{\n  display: block;\n  font-size: 0.9rem;\n  color: var(--muted);\n  margin-bottom: 0.3rem;\n\}\n.field \{ margin-bottom: 1rem; \}\nul \{ padding-left: 1.2rem; \}\nli \{ margin: 0.35rem 0; \}\nli.feito \{ color: var(--muted); text-decoration: line-through; \}\n.hint \{ color: var(--muted); \}\n.tag \{\n  display: inline-block;\n  padding: 0.1rem 0.5rem;\n  border-radius: 999px;\n  background: #eceae4;\n  font-size: 0.85rem;\n\}\n.tag-ativo \{ background: var(--accent); color: #fff; \}\n@media (prefers-color-scheme: dark) \{\n  :root \{\n    --bg: #131312;\n    --fg: #f1f1ee;\n    --muted: #9c9c94;\n    --border: #2e2e2b;\n    --surface: #1d1d1b;\n  \}\n  code, .tag \{ background: #262623; \}\n\}"
+}
+
+// Documento completo: head, CSS padrão, script do HTMX e o conteúdo.
+pub fn page(title: str, content_html: str): str {
+    return "<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + escape_html(title) + "</title><style>" + base_css() + "</style>" + htmx.htmx_script() + "</head><body><main class=\"container\">" + content_html + "</main></body></html>"
+}
+
+// Componente de página, para usar no template:
+// `<Page title="Início"> ... </Page>`.
+pub fn Page(title: str, children: str): str {
+    return page(title, children)
+}
+
+// Cartão com título e conteúdo: `<Card titulo="Notas"> ... </Card>`.
+pub fn Card(titulo: str, children: str): str {
+    return "<section class=\"card\"><h2 class=\"card-title\">" + escape_html(titulo) + "</h2><div class=\"card-body\">" + children + "</div></section>"
+}
+
+// `<Heading>Olá</Heading>` — o texto do template já vem escapado.
+pub fn Heading(children: str): str {
+    return "<h1>" + children + "</h1>"
+}
+
+pub fn Paragraph(children: str): str {
+    return "<p>" + children + "</p>"
+}
+
+// `<Link href="/sobre">Sobre</Link>`.
+pub fn Link(href: str, children: str): str {
+    return "<a href=\"" + escape_html(safe_url(href)) + "\">" + children + "</a>"
+}
+
+// Campo de formulário com rótulo: `<InputField name="email" label="E-mail" value="" />`.
+pub fn InputField(name: str, label: str, value: str): str {
+    return "<div class=\"field\"><label for=\"" + escape_html(name) + "\">" + escape_html(label) + "</label><input id=\"" + escape_html(name) + "\" name=\"" + escape_html(name) + "\" value=\"" + escape_html(value) + "\"></div>"
+}
+
+// `<FormPost action="/enviar"> ... </FormPost>`.
+pub fn FormPost(action: str, children: str): str {
+    return "<form method=\"post\" action=\"" + escape_html(safe_url(action)) + "\">" + children + "</form>"
+}

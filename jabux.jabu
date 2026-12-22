@@ -1,0 +1,63 @@
+// Núcleo do JabuX: escape de HTML e utilitários usados pelos templates.
+
+// Escape para texto e atributos: &, <, >, aspas simples e duplas.
+pub fn escape_html(value: str): str {
+    let ampersands = value.replace("&", "&amp;")
+    let less_than = ampersands.replace("<", "&lt;")
+    let greater_than = less_than.replace(">", "&gt;")
+    let double_quotes = greater_than.replace("\"", "&quot;")
+    return double_quotes.replace("'", "&#39;")
+}
+
+// Mesmo escape, com outro nome quando o contexto é atributo.
+pub fn escape_attr(value: str): str {
+    return escape_html(value)
+}
+
+// Marca um valor como HTML confiável. Fora dos templates é o próprio valor;
+// dentro de um template use `{raw(...)}` para não escapar.
+pub fn raw(value: str): str {
+    return value
+}
+
+// Junta pedaços de HTML (o acumulador dos templates usa `list.join("")`).
+pub fn join(parts: [str]): str {
+    return parts.join("")
+}
+
+// `class_if(ativo, "destaque")` vira "destaque" ou "", para montar `class=`.
+pub fn class_if(condition: bool, name: str): str {
+    if condition {
+        return name
+    }
+    return ""
+}
+
+// Concatena só os nomes não vazios de classe: `classes("card", grande)`
+pub fn classes(a: str, b: str): str {
+    if a == "" {
+        return b
+    }
+    if b == "" {
+        return a
+    }
+    return "{a} {b}"
+}
+
+// Só deixa passar URLs relativas, http, https, mailto e tel.
+// `javascript:`, `data:` e afins viram "#".
+pub fn safe_url(url: str): str {
+    let clean = url.trim()
+    let colon = clean.index_of(":") ?? -1
+    if colon < 0 {
+        return clean
+    }
+    let before = clean.slice(0, colon)
+    if before.has("/") or before.has("?") or before.has("#") {
+        return clean
+    }
+    if ["http", "https", "mailto", "tel"].has(before.lower()) {
+        return clean
+    }
+    return "#"
+}

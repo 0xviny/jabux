@@ -1,0 +1,13 @@
+import "../jabux": escape_html, safe_url, classes
+import "../html": Card, Link
+
+fn main() {
+    print(escape_html("<a b='1'>&"))
+    print(safe_url("javascript:alert(1)"))
+    print(safe_url(" JavaScript:x"))
+    print(safe_url("/a?x=1:2"))
+    print(safe_url("https://jabu.vinipires.dev"))
+    print(classes("card", "ativo"))
+    print(Card("<t>", "<b>ok</b>"))
+    print(Link("data:text/html,x", "x"))
+}

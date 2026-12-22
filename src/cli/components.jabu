@@ -1,0 +1,211 @@
+import jabu/fs
+import "../compiler/sig": insert_import, scan_imports
+import "../compiler/text": is_component, module_basename
+
+pub struct PreparedSource {
+    source: str
+    added: int = 0
+    component_names: [str] = []
+}
+
+fn join_path(left: str, right: str): str {
+    if left == "" or left == "." {
+        return right
+    }
+    if left.ends_with("/") or left.ends_with("\\") {
+        return left + right
+    }
+    return left + "/" + right
+}
+
+fn contains_imported_name(source: str, name: str): bool {
+    for record in scan_imports(source) {
+        if record.alias == name {
+            return true
+        }
+        if record.has_names {
+            for imported in record.names {
+                if imported.name == name or imported.alias == name {
+                    return true
+                }
+            }
+        } else if module_basename(record.path) == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn relative_module(from_directory: str, target_module: str): str {
+    let from_parts = from_directory.replace("\\", "/").split("/")
+    let target_parts = target_module.replace("\\", "/").split("/")
+    var common = 0
+    while common < from_parts.length and common < target_parts.length and from_parts[common] == target_parts[common] {
+        common = common + 1
+    }
+    var path = ""
+    var i = common
+    while i < from_parts.length {
+        if from_parts[i] != "" {
+            path = path + "../"
+        }
+        i = i + 1
+    }
+    i = common
+    while i < target_parts.length {
+        if target_parts[i] != "" {
+            if path != "" and !path.ends_with("/") {
+                path = path + "/"
+            }
+            path = path + target_parts[i]
+        }
+        i = i + 1
+    }
+    if !path.starts_with(".") {
+        path = "./" + path
+    }
+    return path
+}
+
+fn component_name(filename: str): str {
+    let dot = filename.index_of(".") ?? -1
+    if dot < 0 {
+        return filename
+    }
+    return filename.slice(0, dot)
+}
+
+fn source_module(relative_directory: str, filename: str): str {
+    let stem = component_name(filename)
+    if relative_directory == "" {
+        return stem
+    }
+    return relative_directory.replace("\\", "/") + "/" + stem
+}
+
+fn add_component_import(
+    source: str,
+    relative_directory: str,
+    components_path: str,
+    component_relative: str,
+    filename: str,
+    relative_source_module: str,
+    names: [str]
+): PreparedSource ! str {
+    let name = component_name(filename)
+    if !is_component(name) {
+        return PreparedSource { source: source, component_names: names }
+    }
+    var target_module = components_path + "/" + component_relative.replace("\\", "/") + "/" + name
+    if component_relative == "" {
+        target_module = components_path + "/" + name
+    }
+    target_module = target_module.replace("\\", "/")
+    if relative_source_module == target_module {
+        return PreparedSource { source: source, component_names: names }
+    }
+    if !source.has("<" + name) {
+        return PreparedSource { source: source, component_names: names }
+    }
+    if names.has(name) {
+        if source.has("<" + name) {
+            return error("componente '{name}' duplicado em '{components_path}'; cada componente precisa ter um nome único")
+        }
+        return PreparedSource { source: source, component_names: names }
+    }
+    if contains_imported_name(source, name) {
+        return PreparedSource { source: source, component_names: names }
+    }
+    var updated_names = names
+    updated_names.add(name)
+    let module_path = relative_module(relative_directory, target_module)
+    let import_line = "import \"" + module_path + "\": " + name
+    let prepared = insert_import(source, import_line)
+    return PreparedSource {
+        source: prepared,
+        added: prepared.length - source.length,
+        component_names: updated_names,
+    }
+}
+
+fn scan_components(
+    root: str,
+    components_path: str,
+    current_directory: str,
+    component_relative: str,
+    relative_directory: str,
+    relative_source_module: str,
+    source: str,
+    names: [str]
+): PreparedSource ! str {
+    let names_in_directory = fs.list(current_directory) catch e {
+        return error("não consegui listar componentes em {current_directory}: {e}")
+    }
+    var prepared = PreparedSource { source: source, component_names: names }
+    for filename in names_in_directory {
+        let full_path = join_path(current_directory, filename)
+        if fs.is_folder(full_path) {
+            if !filename.starts_with(".") and filename != "build" {
+                var child_relative = filename
+                if component_relative != "" {
+                    child_relative = component_relative + "/" + filename
+                }
+                let nested = scan_components(
+                    root,
+                    components_path,
+                    full_path,
+                    child_relative,
+                    relative_directory,
+                    relative_source_module,
+                    prepared.source,
+                    prepared.component_names
+                )?
+                prepared = nested
+            }
+        } else if filename.ends_with(".jabu") or filename.ends_with(".jabux") {
+            let before = prepared.source.length
+            let next = add_component_import(
+                prepared.source,
+                relative_directory,
+                components_path,
+                component_relative,
+                filename,
+                relative_source_module,
+                prepared.component_names
+            )?
+            prepared.source = next.source
+            prepared.component_names = next.component_names
+            prepared.added = prepared.added + (prepared.source.length - before)
+        }
+    }
+    return prepared
+}
+
+pub fn prepare(source: str, root: str, relative_directory: str, filename: str, components_path: str): PreparedSource ! str {
+    if components_path == "" {
+        return PreparedSource { source: source }
+    }
+    let directory = join_path(root, components_path)
+    if !fs.exists(directory) {
+        return PreparedSource { source: source }
+    }
+    if !fs.is_folder(directory) {
+        return error("diretório de componentes não é uma pasta: {directory}")
+    }
+    var names: [str] = []
+    let result = scan_components(
+        root,
+        components_path.replace("\\", "/"),
+        directory,
+        "",
+        relative_directory,
+        source_module(relative_directory, filename),
+        source,
+        names
+    )?
+    return PreparedSource {
+        source: result.source,
+        added: result.source.length - source.length,
+        component_names: result.component_names,
+    }
+}

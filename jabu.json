@@ -1,0 +1,6 @@
+{
+  "name": "jabux",
+  "version": "0.3.0",
+  "main": "jabux.jabu",
+  "dependencies": {}
+}

@@ -1,0 +1,213 @@
+// Varredura do código-fonte procurando templates (`<...>` em posição de
+// retorno, atribuição ou argumento).
+//
+// Porta fiel do `_find_templates` do compilador Python: mesma ordem de
+// checagens, mesmas mensagens de erro. A leitura é feita sobre a lista de
+// caracteres (uma única chamada de `chars()` no estágio de compilação).
+
+import "ast": Found, Node, CompileError
+import "text": is_ident_start, is_ident_part, is_space
+import "text": join_range, skip_comment, skip_string, skip_space
+import "parse": tokenize, parse_tokens
+
+// `<` seguido de identificador ou `>`: o começo de um template.
+fn is_template_start(chars: [str], index: int): bool {
+    let total = chars.length
+    if index >= total or chars[index] != "<" {
+        return false
+    }
+    if index + 1 >= total {
+        return false
+    }
+    let following = chars[index + 1]
+    return is_ident_start(following) or following == ">"
+}
+
+// Lê uma palavra para trás; `index` aponta para o último caractere. Devolve
+// a palavra e a posição do caractere antes dela.
+struct WordBack {
+    word: str = ""
+    index: int = 0
+}
+
+fn read_word_back(chars: [str], index: int): WordBack {
+    var i = index
+    let end = index + 1
+    while i >= 0 and is_ident_part(chars[i]) {
+        i = i - 1
+    }
+    var parts: [str] = []
+    var k = i + 1
+    while k < end {
+        parts.add(chars[k])
+        k = k + 1
+    }
+    return WordBack { word: parts.join(""), index: i }
+}
+
+fn is_space_or_tab(c: str): bool {
+    return c == " " or c == "\t"
+}
+
+// Acha o `let`/`var` de `let x = <...>` (ou `let x: str = <...>`).
+// Devolve `none` quando o `=` não é uma declaração, como em `f(x = 1)`.
+fn declaration_start(chars: [str], equals: int): int? {
+    var index = equals - 1
+    while index >= 0 and is_space_or_tab(chars[index]) {
+        index = index - 1
+    }
+    if index < 0 or !is_ident_part(chars[index]) {
+        return none
+    }
+    let w1 = read_word_back(chars, index)
+    index = w1.index
+    while index >= 0 and is_space_or_tab(chars[index]) {
+        index = index - 1
+    }
+
+    if index >= 0 and chars[index] == ":" {
+        // tem anotação de tipo: `let x: str = ...`
+        index = index - 1
+        while index >= 0 and is_space_or_tab(chars[index]) {
+            index = index - 1
+        }
+        if index < 0 or !is_ident_part(chars[index]) {
+            return none
+        }
+        let w2 = read_word_back(chars, index)
+        index = w2.index
+        while index >= 0 and is_space_or_tab(chars[index]) {
+            index = index - 1
+        }
+    }
+
+    if index < 0 or !is_ident_part(chars[index]) {
+        return none
+    }
+    let w3 = read_word_back(chars, index)
+    if w3.word != "let" and w3.word != "var" {
+        return none
+    }
+    return w3.index + 1
+}
+
+// Consome o template que começa em `cursor` (posições no mesmo `chars`).
+struct Parsed {
+    node: Node
+    end: int = 0
+}
+
+fn parse_at(chars: [str], cursor: int): Parsed ! CompileError {
+    let tokenized = tokenize(chars, cursor)?
+    let node = parse_tokens(tokenized.tokens)?
+    return Parsed { node: node, end: tokenized.index }
+}
+
+// Produz os templates encontrados, em ordem, com as posições de substituição.
+pub fn find_templates(chars: [str]): [Found] ! CompileError {
+    let total = chars.length
+    var results: [Found] = []
+    var index = 0
+
+    while index < total {
+        let comment_end = skip_comment(chars, index)
+        if comment_end != index {
+            index = comment_end
+            continue
+        }
+        let c = chars[index]
+        if c == "\"" or c == "'" {
+            index = skip_string(chars, index)
+            continue
+        }
+
+        if is_ident_start(c) {
+            let start = index
+            index = index + 1
+            while index < total and is_ident_part(chars[index]) {
+                index = index + 1
+            }
+            var word_parts: [str] = []
+            var k = start
+            while k < index {
+                word_parts.add(chars[k])
+                k = k + 1
+            }
+            if word_parts.join("") == "return" {
+                let cursor = skip_space(chars, index)
+                if is_template_start(chars, cursor) {
+                    let parsed = parse_at(chars, cursor)?
+                    results.add(Found {
+                        statement_start: start,
+                        template_start: cursor,
+                        end: parsed.end,
+                        mode: "statement",
+                        node: parsed.node,
+                    })
+                    index = parsed.end
+                }
+            }
+            continue
+        }
+
+        if c == "=" {
+            var before = ""
+            if index > 0 {
+                before = chars[index - 1]
+            }
+            var after = ""
+            if index + 1 < total {
+                after = chars[index + 1]
+            }
+            let ok_before = index > 0 and before != "=" and before != "<" and before != ">" and before != "!"
+            if ok_before and after != "=" {
+                let cursor = skip_space(chars, index + 1)
+                if is_template_start(chars, cursor) {
+                    let declaration = declaration_start(chars, index)
+                    let parsed = parse_at(chars, cursor)?
+                    if let decl = declaration {
+                        results.add(Found {
+                            statement_start: decl,
+                            template_start: cursor,
+                            end: parsed.end,
+                            mode: "statement",
+                            node: parsed.node,
+                        })
+                    } else {
+                        results.add(Found {
+                            statement_start: cursor,
+                            template_start: cursor,
+                            end: parsed.end,
+                            mode: "expression",
+                            node: parsed.node,
+                        })
+                    }
+                    index = parsed.end
+                    continue
+                }
+            }
+            index = index + 1
+            continue
+        }
+
+        if c == "(" or c == "," {
+            let cursor = skip_space(chars, index + 1)
+            if is_template_start(chars, cursor) {
+                let parsed = parse_at(chars, cursor)?
+                results.add(Found {
+                    statement_start: cursor,
+                    template_start: cursor,
+                    end: parsed.end,
+                    mode: "expression",
+                    node: parsed.node,
+                })
+                index = parsed.end
+                continue
+            }
+        }
+
+        index = index + 1
+    }
+
+    return results
+}

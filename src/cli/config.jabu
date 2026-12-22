@@ -1,0 +1,84 @@
+import jabu/fs
+import "../compiler/text": is_ident_part, is_space, join_range, skip_comment, skip_string
+
+pub struct ProjectConfig {
+    pages: str = "pages"
+    components: str = "components"
+    public: str = "public"
+}
+
+fn field_value(source: str, field: str, fallback: str): str ! str {
+    let chars = source.chars()
+    let field_chars = field.chars()
+    var i = 0
+    while i < chars.length {
+        let comment_end = skip_comment(chars, i)
+        if comment_end != i {
+            i = comment_end
+            continue
+        }
+        if chars[i] == "\"" or chars[i] == "'" {
+            i = skip_string(chars, i)
+            continue
+        }
+        if i + field_chars.length <= chars.length and join_range(chars, i, i + field_chars.length) == field {
+            let before_ok = i == 0 or !is_ident_part(chars[i - 1])
+            let after = i + field_chars.length
+            let after_ok = after >= chars.length or !is_ident_part(chars[after])
+            if before_ok and after_ok {
+                var value_start = after
+                while value_start < chars.length and is_space(chars[value_start]) {
+                    value_start = value_start + 1
+                }
+                if value_start < chars.length and chars[value_start] == ":" {
+                    value_start = value_start + 1
+                    while value_start < chars.length and is_space(chars[value_start]) {
+                        value_start = value_start + 1
+                    }
+                    if value_start >= chars.length or chars[value_start] != "\"" {
+                        return error("jabux.config.jabu: '{field}' precisa ser um caminho entre aspas")
+                    }
+                    let value_end = skip_string(chars, value_start)
+                    if value_end <= value_start + 1 or value_end > chars.length or chars[value_end - 1] != "\"" {
+                        return error("jabux.config.jabu: valor inválido para '{field}'")
+                    }
+                    return join_range(chars, value_start + 1, value_end - 1)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return fallback
+}
+
+fn valid_path(path: str): bool {
+    if path.starts_with("/") or path.starts_with("\\") or path.has(":") {
+        return false
+    }
+    for part in path.replace("\\", "/").split("/") {
+        if part == ".." {
+            return false
+        }
+    }
+    return true
+}
+
+pub fn load(root: str): ProjectConfig ! str {
+    var config_path = root + "/jabux.config.jabu"
+    if root == "." {
+        config_path = "jabux.config.jabu"
+    }
+    if !fs.exists(config_path) {
+        return ProjectConfig {}
+    }
+    let source = fs.read(config_path) catch e {
+        return error("não consegui ler {config_path}: {e}")
+    }
+    let pages = field_value(source, "pages", "pages")?
+    let components = field_value(source, "components", "components")?
+    let public = field_value(source, "public", "public")?
+    if !valid_path(pages) or !valid_path(components) or !valid_path(public) {
+        return error("jabux.config.jabu: caminhos devem ser relativos e não podem sair do projeto")
+    }
+    return ProjectConfig { pages: pages, components: components, public: public }
+}

@@ -1,0 +1,36 @@
+// Helpers de HTMX para o JabuX. Fora dos templates, chame como função;
+// dentro de um template também dá pra escrever os atributos direto:
+// `<button hx-get="/valor" hx-target="#valor">Aumentar</button>`.
+
+import jabux: escape_html, safe_url
+
+// Script do HTMX. O `page` do módulo `html` já inclui isso.
+pub fn htmx_script(): str {
+    return "<script src=\"https://unpkg.com/htmx.org@2.0.4\"></script>"
+}
+
+pub fn hx_get_button(label: str, url: str, target: str): str {
+    return "<button type=\"button\" hx-get=\"" + escape_html(safe_url(url)) + "\" hx-target=\"" + escape_html(target) + "\">" + escape_html(label) + "</button>"
+}
+
+pub fn hx_post_button(label: str, url: str, target: str): str {
+    return "<button type=\"button\" hx-post=\"" + escape_html(safe_url(url)) + "\" hx-target=\"" + escape_html(target) + "\">" + escape_html(label) + "</button>"
+}
+
+// Um link que busca um fragmento sem recarregar a página.
+pub fn hx_link(label: str, url: str, target: str): str {
+    return "<a href=\"" + escape_html(safe_url(url)) + "\" hx-get=\"" + escape_html(safe_url(url)) + "\" hx-target=\"" + escape_html(target) + "\">" + escape_html(label) + "</a>"
+}
+
+// Versões em PascalCase, para usar como componente: `<HxGetButton ... />`.
+pub fn HxGetButton(label: str, url: str, target: str): str {
+    return hx_get_button(label, url, target)
+}
+
+pub fn HxPostButton(label: str, url: str, target: str): str {
+    return hx_post_button(label, url, target)
+}
+
+pub fn HxLink(label: str, url: str, target: str): str {
+    return hx_link(label, url, target)
+}

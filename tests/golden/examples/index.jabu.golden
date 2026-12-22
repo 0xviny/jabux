@@ -1,0 +1,190 @@
+import jabu/http: Request, Response, serve, get, post, html
+import jabu/env
+import "../jabux": class_if
+import "../html": Page, Card, Heading, Paragraph, Link, InputField, FormPost
+import "../htmx": hx_get_button
+import "../jabux": escape_html
+
+// Componente definido no arquivo: vira a tag <Tag> nos templates.
+fn Tag(nome: str, ativo: bool): str {
+    var __jx0: [str] = []
+        __jx0.add("<span class=\"")
+        __jx0.add(escape_html("{"tag " + class_if(ativo, "tag-ativo")}"))
+        __jx0.add("\">")
+        __jx0.add(escape_html("{nome}"))
+        __jx0.add("</span>")
+    return __jx0.join("")
+}
+
+// Componente que usa outro componente por dentro.
+fn Tarefa(texto: str, feita: bool): str {
+    var __jx1: [str] = []
+        __jx1.add("<li class=\"")
+        __jx1.add(escape_html("{class_if(feita, "feito")}"))
+        __jx1.add("\">")
+        __jx1.add("\n        ")
+        __jx1.add(Tag(texto, feita))
+        __jx1.add("\n    ")
+        __jx1.add("</li>")
+    return __jx1.join("")
+}
+
+fn home(req: Request): Response {
+    let nome = req.query.get("nome") ?? "mundo"
+    let visitante = nome == "mundo"
+    let tecnologias = ["Jabu", "JabuX", "HTMX"]
+    var __jx2: [str] = []
+        var __jx3: [str] = []
+        __jx3.add("\n        ")
+        var __jx4: [str] = []
+        __jx4.add("Bem-vindo ao JabuX")
+        __jx3.add(Heading(__jx4.join("")))
+        __jx3.add("\n        ")
+        var __jx5: [str] = []
+        __jx5.add("Templates ")
+        __jx5.add("<code>")
+        __jx5.add(".jabux")
+        __jx5.add("</code>")
+        __jx5.add(" viram HTML no servidor, com escape automático de texto.")
+        __jx3.add(Paragraph(__jx5.join("")))
+        __jx3.add("\n\n        ")
+        if visitante {
+            __jx3.add("\n            ")
+            __jx3.add("<p class=\"hint\">")
+            __jx3.add("Diga o seu nome: ")
+            var __jx6: [str] = []
+            __jx6.add("/?nome=Ana")
+            __jx3.add(Link("/?nome=Ana", __jx6.join("")))
+            __jx3.add("</p>")
+            __jx3.add("\n        ")
+        } else {
+            __jx3.add("\n            ")
+            __jx3.add("<p>")
+            __jx3.add("Olá de novo, ")
+            __jx3.add(escape_html("{nome}"))
+            __jx3.add("!")
+            __jx3.add("</p>")
+            __jx3.add("\n        ")
+        }
+        __jx3.add("\n\n        ")
+        var __jx7: [str] = []
+        __jx7.add("\n            ")
+        __jx7.add("<p>")
+        __jx7.add("O conteúdo de dentro entra no parâmetro ")
+        __jx7.add("<code>")
+        __jx7.add("children")
+        __jx7.add("</code>")
+        __jx7.add(" do componente:")
+        __jx7.add("</p>")
+        __jx7.add("\n            ")
+        __jx7.add("<ul>")
+        __jx7.add("\n                ")
+        for tecnologia in tecnologias {
+            __jx7.add("\n                    ")
+            __jx7.add(Tarefa(tecnologia, tecnologia == "JabuX"))
+            __jx7.add("\n                ")
+        }
+        __jx7.add("\n            ")
+        __jx7.add("</ul>")
+        __jx7.add("\n            ")
+        __jx7.add("\n                ")
+        __jx7.add("<p class=\"hint\">")
+        __jx7.add("Este parágrafo está num fragmento ")
+        __jx7.add("<code>")
+        __jx7.add("&lt;&gt;")
+        __jx7.add("</code>")
+        __jx7.add(", sem elemento pai.")
+        __jx7.add("</p>")
+        __jx7.add("\n            ")
+        __jx7.add("\n        ")
+        __jx3.add(Card("Componentes com filhos", __jx7.join("")))
+        __jx3.add("\n\n        ")
+        var __jx8: [str] = []
+        __jx8.add("\n            ")
+        __jx8.add("<div id=\"contador\">")
+        __jx8.add("\n                ")
+        var __jx9: [str] = []
+        __jx9.add("Contador: 0")
+        __jx8.add(Paragraph(__jx9.join("")))
+        __jx8.add("\n                ")
+        __jx8.add(hx_get_button("Aumentar", "/contador?valor=1", "#contador"))
+        __jx8.add("\n            ")
+        __jx8.add("</div>")
+        __jx8.add("\n        ")
+        __jx3.add(Card("HTMX sem recarregar a página", __jx8.join("")))
+        __jx3.add("\n\n        ")
+        var __jx10: [str] = []
+        __jx10.add("\n            ")
+        var __jx11: [str] = []
+        __jx11.add("\n                ")
+        __jx11.add(InputField("email", "E-mail", ""))
+        __jx11.add("\n                ")
+        __jx11.add("<button type=\"submit\">")
+        __jx11.add("Enviar")
+        __jx11.add("</button>")
+        __jx11.add("\n            ")
+        __jx10.add(FormPost("/enviar", __jx11.join("")))
+        __jx10.add("\n        ")
+        __jx3.add(Card("Formulário", __jx10.join("")))
+        __jx3.add("\n    ")
+        __jx2.add(Page("JabuX — exemplo", __jx3.join("")))
+    let conteudo = __jx2.join("")
+    return html(200, conteudo)
+}
+
+fn contador(req: Request): Response {
+    let valor = (req.query.get("valor") ?? "0").to_int() catch 0
+    var __jx12: [str] = []
+        __jx12.add("<div id=\"contador\">")
+        __jx12.add("\n        ")
+        var __jx13: [str] = []
+        __jx13.add("Contador: ")
+        __jx13.add(escape_html("{valor}"))
+        __jx12.add(Paragraph(__jx13.join("")))
+        __jx12.add("\n        ")
+        __jx12.add(hx_get_button("Aumentar", "/contador?valor={proximo(valor)}", "#contador"))
+        __jx12.add("\n    ")
+        __jx12.add("</div>")
+    let parcial = __jx12.join("")
+    return html(200, parcial)
+}
+
+fn enviar(req: Request): Response {
+    var __jx14: [str] = []
+        var __jx15: [str] = []
+        __jx15.add("\n        ")
+        var __jx16: [str] = []
+        __jx16.add("Obrigado!")
+        __jx15.add(Heading(__jx16.join("")))
+        __jx15.add("\n        ")
+        var __jx17: [str] = []
+        __jx17.add("Recebemos o formulário (demonstração).")
+        __jx15.add(Paragraph(__jx17.join("")))
+        __jx15.add("\n        ")
+        var __jx18: [str] = []
+        __jx18.add("Voltar para o início")
+        __jx15.add(Link("/", __jx18.join("")))
+        __jx15.add("\n    ")
+        __jx14.add(Page("Enviado", __jx15.join("")))
+    let agradecimento = __jx14.join("")
+    return html(200, agradecimento)
+}
+
+fn proximo(n: int): int {
+    if n < 1000000 {
+        return n + 1
+    }
+    return 0
+}
+
+fn main() {
+    let porta = (env.get("PORT") ?? "8080").to_int() catch 8080
+    let rotas = [
+        get("/", home),
+        get("/contador", contador),
+        post("/enviar", enviar),
+    ]
+    serve(porta, rotas) catch e {
+        print("servidor parou: {e}")
+    }
+}

@@ -1,0 +1,9 @@
+pub struct Config {
+    pages: str = "pages"
+    components: str = "components"
+    public: str = "public"
+}
+
+pub fn defaults(): Config {
+    return Config {}
+}
