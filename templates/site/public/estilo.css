@@ -1,0 +1,146 @@
+:root {
+  --fundo: #120a1c;
+  --cartao: #1d1229;
+  --texto: #f3eefa;
+  --suave: #b3a9be;
+  --roxo: #8b5cf6;
+  --linha: rgba(255, 255, 255, 0.1);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--fundo);
+  color: var(--texto);
+  font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a {
+  color: #c4a4ff;
+}
+
+.topo,
+main,
+footer {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+.topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 20px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--linha);
+}
+
+.marca {
+  color: var(--texto);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+nav {
+  display: flex;
+  gap: 18px;
+}
+
+nav a {
+  color: var(--suave);
+  text-decoration: none;
+}
+
+nav a:hover {
+  color: var(--texto);
+}
+
+main {
+  flex: 1;
+  padding-top: 32px;
+  padding-bottom: 48px;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: clamp(30px, 6vw, 44px);
+  line-height: 1.15;
+}
+
+.destaque {
+  padding: 28px;
+  border: 1px solid var(--linha);
+  border-radius: 18px;
+  background: var(--cartao);
+}
+
+code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.9em;
+}
+
+button {
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--roxo);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover {
+  filter: brightness(1.1);
+}
+
+#contador {
+  margin-left: 12px;
+}
+
+form {
+  display: grid;
+  gap: 8px;
+  max-width: 460px;
+}
+
+label {
+  color: var(--suave);
+  font-size: 15px;
+}
+
+input,
+textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--linha);
+  border-radius: 10px;
+  background: var(--cartao);
+  color: var(--texto);
+  font: inherit;
+}
+
+form button {
+  justify-self: start;
+  margin-top: 8px;
+}
+
+footer {
+  padding-top: 20px;
+  padding-bottom: 28px;
+  border-top: 1px solid var(--linha);
+  color: var(--suave);
+  font-size: 14px;
+}

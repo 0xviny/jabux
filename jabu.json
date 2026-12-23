@@ -1,6 +1,13 @@
 {
   "name": "jabux",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "main": "jabux.jabu",
+  "icon": "assets/icon.png",
+  "templates": {
+    "site": "./templates/site/"
+  },
+  "scripts": {
+    "test": "python3 tests/test_jabux.py"
+  },
   "dependencies": {}
 }

@@ -550,7 +550,9 @@ class JabuIntegrationTests(unittest.TestCase):
             self.assertTrue((app / "jabu.json").is_file())
             self.assertTrue((app / "jabux.config.jabu").is_file())
             self.assertTrue((app / "pages" / "index.jabux").is_file())
-            self.assertTrue((app / "components" / "Welcome.jabux").is_file())
+            self.assertTrue((app / "components" / "Layout.jabux").is_file())
+            self.assertTrue((app / "pages" / "404.jabux").is_file())
+            self.assertTrue((app / "public" / "estilo.css").is_file())
             package = app / "jabu_modules" / "jabux"
             package.parent.mkdir(parents=True)
             shutil.copytree(
@@ -682,7 +684,7 @@ class JabuIntegrationTests(unittest.TestCase):
                 'pub fn page(req: Request): Response { return <p>files</p> }\n',
                 encoding="utf-8",
             )
-            unsupported = subprocess.run(
+            catch_all = subprocess.run(
                 [
                     JABU,
                     "run",
@@ -694,10 +696,9 @@ class JabuIntegrationTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
-            self.assertIn(
-                "catch-all ainda",
-                unsupported.stdout + unsupported.stderr,
-            )
+            self.assertEqual(catch_all.returncode, 0, catch_all.stdout + catch_all.stderr)
+            # [...slug] takes the rest of the path, after the other pages
+            self.assertIn('http.get("/files/*slug"', (app / "build" / "main.jabu").read_text(encoding="utf-8"))
 
             (app / "jabux.config.jabu").write_text(
                 'pub fn config(): Config {\n'

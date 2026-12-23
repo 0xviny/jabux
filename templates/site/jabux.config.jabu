@@ -1,0 +1,9 @@
+import "jabux/config": Config
+
+pub fn config(): Config {
+    return Config {
+        pages: "pages",
+        components: "components",
+        public: "public",
+    }
+}

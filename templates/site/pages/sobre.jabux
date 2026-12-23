@@ -1,0 +1,9 @@
+import jabu/http: Request, Response
+
+pub fn page(req: Request): Response {
+    return <Layout titulo="Sobre">
+        <h1>Sobre</h1>
+        <p>Esta página é o arquivo <code>pages/sobre.jabux</code>.</p>
+        <p>O HTML sai pronto do servidor: o navegador não precisa rodar nenhum framework.</p>
+    </Layout>
+}
