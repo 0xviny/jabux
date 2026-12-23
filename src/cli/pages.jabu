@@ -5,6 +5,8 @@ pub struct PageRoute {
     route: str
     module: str
     static_segments: int = 0
+    catch_all: bool = false
+    methods: [str] = []   // besides GET: "post", "put", "patch", "delete", when the page has that function
 }
 
 fn join_path(left: str, right: str): str {
@@ -41,6 +43,8 @@ fn route_shape(route: str): str {
         shape = shape + "/"
         if segment.starts_with(":") {
             shape = shape + ":"
+        } else if segment.starts_with("*") {
+            shape = shape + "*"
         } else {
             shape = shape + segment
         }
@@ -72,9 +76,15 @@ fn route_for_file(relative: str): str ! str {
             if !original.starts_with("[") or !original.ends_with("]") or original.length < 3 {
                 return error("segmento dinâmico inválido em '{relative}': {original}")
             }
-            let parameter = original.slice(1, original.length - 1)
+            var parameter = original.slice(1, original.length - 1)
+            var rest = false
             if parameter.starts_with("...") {
-                return error("rotas catch-all ainda não são suportadas: {relative}; use um segmento [id]")
+                // [...slug]: takes the rest of the path, and must be the last part
+                if i != parts.length - 1 {
+                    return error("[...{parameter.slice(3, parameter.length)}] precisa ser o último pedaço do caminho: {relative}")
+                }
+                parameter = parameter.slice(3, parameter.length)
+                rest = true
             }
             if !valid_parameter(parameter) {
                 return error("parâmetro de rota inválido em '{relative}': {parameter}")
@@ -83,7 +93,11 @@ fn route_for_file(relative: str): str ! str {
                 return error("parâmetro de rota repetido em '{relative}': {parameter}")
             }
             parameters.add(parameter)
-            segment = ":" + parameter
+            if rest {
+                segment = "*" + parameter
+            } else {
+                segment = ":" + parameter
+            }
         } else {
             if original.has("[") or original.has("]") {
                 return error("segmento dinâmico inválido em '{relative}': {original}")
@@ -122,6 +136,9 @@ fn collect_pages(
             if relative_directory != "" {
                 relative = relative_directory + "/" + filename
             }
+            if relative == "404.jabux" {
+                continue   // the page for "not found", not a route
+            }
             let route = route_for_file(relative)?
             let module = pages_path.replace("\\", "/") + "/" + relative.slice(0, relative.length - ".jabux".length)
             for existing in collected {
@@ -132,18 +149,35 @@ fn collect_pages(
             let route_parts = route.split("/")
             var static_segments = 0
             for segment in route_parts {
-                if segment != "" and !segment.starts_with(":") {
+                if segment != "" and !segment.starts_with(":") and !segment.starts_with("*") {
                     static_segments = static_segments + 1
+                }
+            }
+            let source = fs.read(full_path) catch ""
+            var methods: [str] = []
+            for method in ["post", "put", "patch", "delete"] {
+                if source.has("pub fn {method}(") {
+                    methods.add(method)
                 }
             }
             collected.add(PageRoute {
                 route: route,
                 module: module,
                 static_segments: static_segments,
+                catch_all: route.has("/*"),
+                methods: methods,
             })
         }
     }
     return collected
+}
+
+// More fixed parts first; with the same, a [...rest] page goes after the others.
+fn comes_before(a: PageRoute, b: PageRoute): bool {
+    if a.catch_all != b.catch_all {
+        return !a.catch_all
+    }
+    return a.static_segments > b.static_segments
 }
 
 fn sort_routes(routes: [PageRoute]): [PageRoute] {
@@ -152,7 +186,7 @@ fn sort_routes(routes: [PageRoute]): [PageRoute] {
     while i < sorted.length {
         let current = sorted[i]
         var j = i
-        while j > 0 and current.static_segments > sorted[j - 1].static_segments {
+        while j > 0 and comes_before(current, sorted[j - 1]) {
             sorted[j] = sorted[j - 1]
             j = j - 1
         }
@@ -162,7 +196,7 @@ fn sort_routes(routes: [PageRoute]): [PageRoute] {
     return sorted
 }
 
-pub fn generate(root: str, pages_path: str): int ! str {
+pub fn generate(root: str, pages_path: str, public_path: str): int ! str {
     if pages_path == "" {
         return 0
     }
@@ -175,35 +209,61 @@ pub fn generate(root: str, pages_path: str): int ! str {
     }
     var routes: [PageRoute] = []
     routes = collect_pages(pages_path, pages_directory, "", routes)?
-    if routes.length == 0 {
+    let not_found = fs.exists(join_path(pages_directory, "404.jabux"))
+    if routes.length == 0 and !not_found {
         return 0
     }
     routes = sort_routes(routes)
 
-    var source = "import jabu/http: get, serve\nimport jabu/env\n"
+    var source = "// Gerado pelo JabuX a partir de " + pages_path + "/. Não edite: rode o build de novo.\nimport jabu/http\nimport jabu/env\n"
     var index = 0
     for route in routes {
         source = source + "import " + jabu_string(route.module) + " as JxPage{index}\n"
         index = index + 1
+    }
+    if not_found {
+        source = source + "import " + jabu_string(pages_path.replace("\\", "/") + "/404") + " as JxNotFound\n"
     }
     source = source + "\nfn main() \{\n"
     source = source + "    let porta = (env.get(\"PORT\") ?? \"8080\").to_int() catch 8080\n"
     source = source + "    let rotas = [\n"
     index = 0
     for route in routes {
-        source = source + "        get(" + jabu_string(route.route) + ", JxPage{index}.page),\n"
+        source = source + "        http.get(" + jabu_string(route.route) + ", JxPage{index}.page),\n"
+        for method in route.methods {
+            source = source + "        http." + method + "(" + jabu_string(route.route) + ", JxPage{index}." + method + "),\n"
+        }
         index = index + 1
     }
+    if public_path != "" and fs.is_folder(join_path(root, public_path)) {
+        source = source + "        http.static(\"/\", " + jabu_string(public_path.replace("\\", "/")) + "),\n"
+    }
+    if not_found {
+        source = source + "        http.fallback(jx_not_found),\n"
+    }
     source = source + "    ]\n"
-    source = source + "    serve(porta, rotas) catch e \{\n"
+    source = source + "    http.serve(porta, rotas) catch e \{\n"
     source = source + "        print(\"servidor parou: \{e\}\")\n"
     source = source + "    \}\n"
     source = source + "\}\n"
+    if not_found {
+        // pages/404.jabux is written like any page: the 404 comes from here
+        source = source + "\nfn jx_not_found(req: http.Request): http.Response \{\n"
+        source = source + "    var resposta = JxNotFound.page(req)\n"
+        source = source + "    if resposta.status == 200 \{\n"
+        source = source + "        resposta.status = 404\n"
+        source = source + "    \}\n"
+        source = source + "    return resposta\n"
+        source = source + "\}\n"
+    }
 
     let output = join_path(root, "build/main.jabu")
     fs.write(output, source) catch e {
         return error("não consegui escrever a entrada de páginas {output}: {e}")
     }
     print("rotas geradas: {routes.length} -> {output}")
+    if not_found {
+        return routes.length + 1
+    }
     return routes.length
 }

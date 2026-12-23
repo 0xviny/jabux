@@ -1,0 +1,21 @@
+import jabu/http: Request, Response
+
+// A rota /. Teste também /?nome=Ana
+pub fn page(req: Request): Response {
+    let nome = req.query.get("nome") ?? "mundo"
+    let passos = ["Edite pages/index.jabux", "Crie uma página nova em pages/", "Coloque imagens e CSS em public/"]
+    return <Layout titulo="Início">
+        <section class="destaque">
+            <h1>Olá, {nome}!</h1>
+            <p>Seu site em Jabu está no ar. Cada arquivo de <code>pages/</code> vira uma rota.</p>
+            <button hx-get="/contador?valor=1" hx-target="#contador" hx-swap="outerHTML">Clique aqui</button>
+            <span id="contador"></span>
+        </section>
+        <h2>Próximos passos</h2>
+        <ol>
+            {for passo in passos}
+                <li>{passo}</li>
+            {/for}
+        </ol>
+    </Layout>
+}

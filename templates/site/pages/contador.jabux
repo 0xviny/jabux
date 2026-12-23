@@ -1,0 +1,9 @@
+import jabu/http: Request, Response
+
+// Só um pedaço de HTML: o HTMX troca o #contador por ele, sem recarregar a página.
+pub fn page(req: Request): Response {
+    let valor = (req.query.get("valor") ?? "0").to_int() catch 0
+    return <span id="contador">
+        <button hx-get={"/contador?valor={valor + 1}"} hx-target="#contador" hx-swap="outerHTML">Cliques: {valor}</button>
+    </span>
+}

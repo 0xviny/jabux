@@ -26,11 +26,15 @@ fn parent_path(path: str): str {
     if parts.length < 2 {
         return ""
     }
+    // "/tmp/x/a.jabu" keeps its "/" at the start: it's the top of the disk
     var parent = ""
+    if normalized.starts_with("/") {
+        parent = "/"
+    }
     var i = 0
     while i < parts.length - 1 {
         if parts[i] != "" {
-            if parent != "" {
+            if parent != "" and parent != "/" {
                 parent = parent + "/"
             }
             parent = parent + parts[i]
@@ -57,8 +61,14 @@ fn module_path_for(root: str, relative_directory: str): str {
     return path + "jabux"
 }
 
-fn ignored_directory(name: str): bool {
-    return name == "build" or name == "jabu_modules" or name == "node_modules" or name == "tests" or name == "docs" or name == "registry" or name.starts_with(".")
+// Folders that are never pages or components. tests/, docs/, registry/ and templates/ only
+// count at the top of the project, so pages/docs/ still builds.
+fn ignored_directory(name: str, relative_directory: str): bool {
+    if name == "build" or name == "jabu_modules" or name == "node_modules" or name.starts_with(".") {
+        return true
+    }
+    let top = relative_directory == ""
+    return top and (name == "tests" or name == "docs" or name == "registry" or name == "templates")
 }
 
 fn ensure_parent(path: str): bool {
@@ -145,7 +155,7 @@ fn build_directory(root: str, relative_directory: str, config: ProjectConfig): b
         let relative_path = join_path(relative_directory, name)
         let source_path = join_path(root, relative_path)
         if fs.is_folder(source_path) {
-            if !ignored_directory(name) {
+            if !ignored_directory(name, relative_directory) {
                 ok = build_directory(root, relative_path, config) and ok
             }
         } else if name.ends_with(".jabux") {
@@ -198,59 +208,70 @@ fn create_project(path: str): bool {
     if version == "" {
         return false
     }
-    let manifest = "\{\n  \"name\": \"site\",\n  \"version\": \"0.1.0\",\n  \"main\": \"build/main.jabu\",\n  \"dependencies\": \{\n    \"jabux\": \"{version}\"\n  \}\n\}\n"
-    let config_source = "import \"jabux/config\": Config\n\npub fn config(): Config \{\n    return Config \{\n        pages: \"pages\",\n        components: \"components\",\n        public: \"public\",\n    \}\n\}\n"
-    let page_source = "import jabu/http: Request, Response\n\npub fn page(req: Request): Response \{\n    let nome = req.query.get(\"nome\") ?? \"mundo\"\n    return <html><head><title>Meu site JabuX</title></head><body><Welcome nome=\{nome\} /></body></html>\n\}\n"
-    let component_source = "pub fn Welcome(nome: str): str \{\n    return <h1>Olá, \{nome\}! Seu projeto JabuX está no ar.</h1>\n\}\n"
-    let gitignore = "build/\njabu_modules/\nnode_modules/\n.env\n.env.*\n!.env.example\n"
-    let env_example = "PORT=8080\n"
-    if !write_project_file(path, "jabu.json", manifest) {
+    // the same project as "jabu init jabux:site": templates/site of the package
+    var template = ""
+    for candidate in ["jabu_modules/jabux/templates/site", "templates/site"] {
+        if template == "" and fs.is_folder(candidate) {
+            template = candidate
+        }
+    }
+    if template == "" {
+        print("jabux: não achei o template do projeto (templates/site do pacote)")
         return false
     }
-    if !write_project_file(path, "jabux.config.jabu", config_source) {
+    if !copy_tree(template, path) {
         return false
     }
-    if !write_project_file(path, "pages/index.jabux", page_source) {
-        return false
-    }
-    if !write_project_file(path, "components/Welcome.jabux", component_source) {
-        return false
-    }
-    if !write_project_file(path, ".gitignore", gitignore) {
-        return false
-    }
-    if !write_project_file(path, ".env.example", env_example) {
-        return false
-    }
-    if !make_project_folder(path, "public") {
+    let manifest_path = join_path(path, "jabu.json")
+    let manifest = fs.read(manifest_path) catch ""
+    let named = manifest.replace("\"name\": \"site\"", "\"name\": \"{folder_name(path)}\"")
+    fs.write(manifest_path, named.replace("\"jabux\": \"0.4.0\"", "\"jabux\": \"{version}\"")) catch e {
+        print("jabux: não consegui escrever {manifest_path}: {e}")
         return false
     }
     print("projeto criado em {path}")
     print("próximos passos:")
     print("  cd {path}")
     print("  jabu install")
-    print("  jabu run jabu_modules/jabux/bin/jabux.jabu build .")
-    print("  jabu run build/main.jabu")
+    print("  jabu dev")
     return true
 }
 
-fn make_project_folder(root: str, relative: str): bool {
-    let directory = join_path(root, relative)
-    fs.make_folder(directory) catch e {
-        print("jabux: não consegui criar {directory}: {e}")
-        return false
+// "../meu_site" is "meu_site": the project's name in jabu.json
+fn folder_name(path: str): str {
+    let parts = path.replace("\\", "/").split("/")
+    var name = ""
+    for part in parts {
+        if part != "" and part != "." and part != ".." {
+            name = part
+        }
     }
-    return true
+    if name == "" {
+        return "site"
+    }
+    return name.lower().replace(" ", "_").replace("-", "_")
 }
 
-fn write_project_file(root: str, filename: str, contents: str): bool {
-    let path = join_path(root, filename)
-    if !ensure_parent(path) {
+// Copies a folder with what is inside it. The template only has text files.
+fn copy_tree(origem: str, destino: str): bool {
+    fs.make_folder(destino) catch e {
+        print("jabux: não consegui criar {destino}: {e}")
         return false
     }
-    fs.write(path, contents) catch e {
-        print("jabux: não consegui escrever {path}: {e}")
+    let names = fs.list(origem) catch e {
+        print("jabux: não consegui listar {origem}: {e}")
         return false
+    }
+    for name in names {
+        let source = join_path(origem, name)
+        let target = join_path(destino, name)
+        if fs.is_folder(source) {
+            if !copy_tree(source, target) {
+                return false
+            }
+        } else if !copy_jabu_file(source, target) {
+            return false
+        }
     }
     return true
 }
@@ -277,7 +298,7 @@ pub fn run(): ! str {
             return error("jabux: não misture pages/ com main.jabux; use apenas páginas por arquivo ou uma entrada manual")
         }
         if build_directory(root, "", config) {
-            let page_count = generate(root, config.pages) catch e {
+            let page_count = generate(root, config.pages, config.public) catch e {
                 return error("jabux: erro ao gerar rotas: {e}")
             }
             print("build concluído em {root}/build")

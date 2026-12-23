@@ -1,0 +1,26 @@
+import jabu/http: Request, Response
+import "jabux/forms": field
+
+// GET /contato mostra o formulário
+pub fn page(req: Request): Response {
+    return <Layout titulo="Contato">
+        <h1>Contato</h1>
+        <form method="post" action="/contato">
+            <label for="nome">Seu nome</label>
+            <input id="nome" name="nome" required />
+            <label for="mensagem">Mensagem</label>
+            <textarea id="mensagem" name="mensagem" rows="4"></textarea>
+            <button type="submit">Enviar</button>
+        </form>
+    </Layout>
+}
+
+// POST /contato recebe o formulário
+pub fn post(req: Request): Response {
+    let nome = field(req, "nome")
+    return <Layout titulo="Obrigado">
+        <h1>Valeu, {nome}!</h1>
+        <p>Recebemos sua mensagem.</p>
+        <a href="/">Voltar pro início</a>
+    </Layout>
+}

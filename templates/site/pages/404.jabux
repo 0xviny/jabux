@@ -1,0 +1,10 @@
+import jabu/http: Request, Response
+
+// Quando nenhuma página serve. O JabuX responde com 404 sozinho.
+pub fn page(req: Request): Response {
+    return <Layout titulo="Não encontrado">
+        <h1>Essa página não existe</h1>
+        <p>Não achei <code>{req.path}</code>.</p>
+        <a href="/">Voltar pro início</a>
+    </Layout>
+}

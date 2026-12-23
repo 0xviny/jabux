@@ -4,8 +4,8 @@
 
 **Sites em [Jabu](https://jabu.vinipires.dev) com componentes no estilo JSX, renderizados no servidor, com [HTMX](https://htmx.org/).**
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.3.0-7A3CE0)
-![Jabu](https://img.shields.io/badge/Jabu-1.6%2B-2BD67B)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.4.0-7A3CE0)
+![Jabu](https://img.shields.io/badge/Jabu-1.11%2B-2BD67B)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-FF8A3D)
 
 </div>
@@ -44,12 +44,13 @@ O JabuX adiciona arquivos `.jabux` à Jabu: você escreve HTML dentro do código
 
 - Componentes são funções comuns, usadas como tags.
 - Texto dinâmico é escapado automaticamente.
-- Cada arquivo em `pages/` vira uma rota.
+- Cada arquivo em `pages/` vira uma rota, com rota dinâmica, pega-tudo e página 404.
+- Imagens, CSS e o que mais estiver em `public/` saem do jeito que estão.
 - Para usar, basta a Jabu. Não precisa de Node nem de Python.
 
 ## Requisitos
 
-[Jabu](https://jabu.vinipires.dev) 1.6 ou mais recente.
+[Jabu](https://jabu.vinipires.dev) 1.11 ou mais recente. Pra atualizar: `jabu update`.
 
 **Windows** (PowerShell):
 
@@ -67,24 +68,15 @@ No Linux, macOS e Termux também é preciso um compilador C (`build-essential`, 
 
 ## Começo rápido
 
-Em uma pasta vazia:
-
 ```sh
-jabu init
-jabu install jabux
-jabu run jabu_modules/jabux/bin/jabux.jabu new ../meu_site
+jabu init jabux:site meu-site
+cd meu-site
+jabu dev
 ```
 
-Depois, dentro do projeto criado:
+Abra <http://localhost:8080>. O `jabu init` baixa o JabuX, cria o projeto com um layout, três páginas, a 404 e o CSS, e já instala tudo. O `jabu dev` compila os `.jabux` e sobe o servidor.
 
-```sh
-cd ../meu_site
-jabu install
-jabu run jabu_modules/jabux/bin/jabux.jabu build .
-jabu run build/main.jabu
-```
-
-Abra <http://localhost:8080>. Teste também <http://localhost:8080/?nome=Ana>.
+Depois de mudar um arquivo, pare com Ctrl+C e rode `jabu dev` de novo.
 
 ### Rodar os exemplos deste repositório
 
@@ -100,14 +92,17 @@ O exemplo do contador é `build/examples/counter.jabu`.
 ## Estrutura de um projeto
 
 ```text
-meu_site/
-├── jabu.json                  dependências e entrada compilada
+meu-site/
+├── jabu.json                  dependências e os scripts dev, gerar e start
 ├── jabux.config.jabu          pastas do projeto
 ├── pages/
-│   └── index.jabux            rota /
+│   ├── index.jabux            rota /
+│   ├── contato.jabux          /contato, com GET e POST
+│   └── 404.jabux              quando nenhuma página serve
 ├── components/
-│   └── Welcome.jabux          componente importado automaticamente
-├── public/                    reservado para arquivos estáticos
+│   └── Layout.jabux           componente importado automaticamente
+├── public/
+│   └── estilo.css             servido em /estilo.css
 ├── .env.example               exemplo de variáveis locais
 └── build/                     Jabu gerado (não edite)
 ```
@@ -116,12 +111,13 @@ meu_site/
 
 | Comando | O que faz |
 |---|---|
-| `jabu run jabu_modules/jabux/bin/jabux.jabu new <pasta>` | Cria um projeto em uma pasta nova ou vazia |
-| `jabu run jabu_modules/jabux/bin/jabux.jabu build [pasta]` | Compila os `.jabux` e gera as rotas em `build/` |
-| `jabu run build/main.jabu` | Sobe o servidor |
+| `jabu init jabux:site <pasta>` | Cria um projeto novo |
+| `jabu dev` | Compila e sobe o servidor |
+| `jabu run gerar` | Só compila os `.jabux` pra `build/` |
+| `jabu start` | Sobe o que já foi compilado |
 | `jabu build build/main.jabu` | Gera o executável de produção |
 
-Depois de editar um arquivo, rode o `build` de novo e reinicie o servidor.
+Os três do meio são scripts do `jabu.json` do projeto. Sem eles, o comando de sempre continua valendo: `jabu run jabu_modules/jabux/bin/jabux.jabu build .` (e `new <pasta>` pra criar um projeto).
 
 ## Páginas e rotas
 
@@ -130,16 +126,33 @@ Depois de editar um arquivo, rode o `build` de novo e reinicie o servidor.
 | `pages/index.jabux` | `/` |
 | `pages/about.jabux` | `/about` |
 | `pages/users/[id].jabux` | `/users/:id` |
+| `pages/docs/[...pagina].jabux` | `/docs/*pagina`: pega o resto, como `/docs/guias/api` |
+| `pages/404.jabux` | quando nenhuma rota serve |
 
-Cada página exporta `pub fn page(req: Request): Response`. Quando a função retorna `Response`, o template vira `html(200, ...)` sozinho.
+Cada página exporta `pub fn page(req: Request): Response`. Quando a função retorna `Response`, o template vira `html(200, ...)` sozinho. Os parâmetros chegam em `req.params`: `req.params.get("id")`, `req.params.get("pagina")`.
 
-- Páginas respondem apenas a `GET`.
-- Rotas estáticas têm precedência sobre as dinâmicas.
-- Catch-all (`[...slug]`) ainda não é suportado.
+- Pra responder a outros métodos, a página exporta também `post`, `put`, `patch` ou `delete`, com a mesma cara do `page`. Um formulário na mesma página fica assim:
 
-### Rotas manuais (POST e outros casos)
+```jabu
+import jabu/http: Request, Response
+import "jabux/forms": field
 
-Para registrar as rotas você mesmo, use um `main.jabux` na raiz **no lugar de** `pages/` (apague a pasta, não misture os dois). O `build` gera `build/main.jabu`.
+pub fn page(req: Request): Response {
+    return <form method="post"><input name="nome" /><button>Enviar</button></form>
+}
+
+pub fn post(req: Request): Response {
+    return <p>Valeu, {field(req, "nome")}!</p>
+}
+```
+
+- A `404.jabux` é escrita como qualquer página. O JabuX responde com o status 404 sozinho.
+- Rotas fixas têm precedência sobre as dinâmicas, e o pega-tudo fica por último.
+- Os arquivos de `public/` são servidos na raiz: `public/logo.png` é `/logo.png`. Vale imagem, fonte, PDF, qualquer coisa. Arquivo escondido (começando com `.`) e `..` não passam.
+
+### Rotas manuais
+
+Para registrar as rotas você mesmo, use um `main.jabux` na raiz **no lugar de** `pages/` (apague a pasta, não misture os dois). O `build` gera `build/main.jabu`. Lá dá pra usar tudo da `jabu/http`, como `http.static("/", "public")` e `http.fallback(...)`.
 
 ## Templates
 
@@ -370,7 +383,6 @@ PORT=3000
 
 - O servidor atende uma requisição por vez.
 - Um `panic` (conta que estoura, índice fora da lista) derruba o servidor. Valide a entrada e use um supervisor que reinicie o processo.
-- `public/` ainda não é servido automaticamente.
 - Não há recarga automática.
 
 Os próximos passos estão no roadmap em [`docs/roadmap.md`](docs/roadmap.md).
@@ -379,7 +391,8 @@ Os próximos passos estão no roadmap em [`docs/roadmap.md`](docs/roadmap.md).
 
 | Problema | Solução |
 |---|---|
-| `jabu_modules/jabux/...` não existe | Rode `jabu install jabux`. No clone do repositório, use `bin/jabux.jabu` |
+| `jabu_modules/jabux/...` não existe | Rode `jabu install`. No clone do repositório, use `bin/jabux.jabu` |
+| `str has no ...` ou erro em `http.static` | Sua Jabu é antiga: rode `jabu update` (o JabuX 0.4 pede a 1.11) |
 | `a pasta ... não está vazia` | O `new` só cria em pasta nova ou vazia |
 | `não misture pages/ com main.jabux` | Escolha um dos dois modos de rota |
 | Porta 8080 ocupada | Defina `PORT` (ou troque o número em `serve`, nas rotas manuais) |
@@ -391,6 +404,7 @@ Os próximos passos estão no roadmap em [`docs/roadmap.md`](docs/roadmap.md).
 src/compiler/   parser, AST e gerador
 src/cli/        configuração, páginas e importação automática
 src/cli.jabu    comandos new e build
+templates/site/ o projeto do jabu init jabux:site e do new
 bin/jabux.jabu  entrada da CLI
 *.jabu (raiz)   módulos públicos
 examples/       aplicações de demonstração
