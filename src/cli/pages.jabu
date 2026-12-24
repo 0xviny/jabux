@@ -1,5 +1,6 @@
 import jabu/fs
 import "../compiler/text": is_ident_start, is_ident_part, jabu_string
+import "config": ProjectConfig, limite_valores, cors_origens
 
 pub struct PageRoute {
     route: str
@@ -7,6 +8,21 @@ pub struct PageRoute {
     static_segments: int = 0
     catch_all: bool = false
     methods: [str] = []   // besides GET: "post", "put", "patch", "delete", when the page has that function
+    api: bool = false     // pages/api/: exports get/post/... instead of page
+}
+
+fn is_page_file(filename: str): bool {
+    return filename.ends_with(".jabux") or filename.ends_with(".tsx")
+}
+
+fn strip_page_extension(path: str): str {
+    if path.ends_with(".jabux") {
+        return path.slice(0, path.length - 6)
+    }
+    if path.ends_with(".tsx") {
+        return path.slice(0, path.length - 4)
+    }
+    return path
 }
 
 fn join_path(left: str, right: str): str {
@@ -57,10 +73,10 @@ fn route_shape(route: str): str {
 
 fn route_for_file(relative: str): str ! str {
     var path = relative.replace("\\", "/")
-    if !path.ends_with(".jabux") {
-        return error("página precisa usar a extensão .jabux: {relative}")
+    if !is_page_file(path) {
+        return error("página precisa usar a extensão .jabux ou .tsx: {relative}")
     }
-    path = path.slice(0, path.length - ".jabux".length)
+    path = strip_page_extension(path)
     let parts = path.split("/")
     var route = ""
     var parameters: [str] = []
@@ -131,16 +147,16 @@ fn collect_pages(
                 }
                 collected = collect_pages(pages_path, full_path, child_relative, collected)?
             }
-        } else if filename.ends_with(".jabux") {
+        } else if is_page_file(filename) {
             var relative = filename
             if relative_directory != "" {
                 relative = relative_directory + "/" + filename
             }
-            if relative == "404.jabux" {
+            if relative == "404.jabux" or relative == "404.tsx" {
                 continue   // the page for "not found", not a route
             }
             let route = route_for_file(relative)?
-            let module = pages_path.replace("\\", "/") + "/" + relative.slice(0, relative.length - ".jabux".length)
+            let module = pages_path.replace("\\", "/") + "/" + strip_page_extension(relative)
             for existing in collected {
                 if route_shape(existing.route) == route_shape(route) {
                     return error("duas páginas geram rotas conflitantes: '{existing.route}' e '{route}'")
@@ -154,11 +170,19 @@ fn collect_pages(
                 }
             }
             let source = fs.read(full_path) catch ""
+            let api = relative.starts_with("api/")
             var methods: [str] = []
-            for method in ["post", "put", "patch", "delete"] {
+            var candidates = ["post", "put", "patch", "delete"]
+            if api {
+                candidates = ["get", "post", "put", "patch", "delete"]
+            }
+            for method in candidates {
                 if source.has("pub fn {method}(") {
                     methods.add(method)
                 }
+            }
+            if api and methods.length == 0 {
+                return error("rota de API '{relative}' precisa exportar get, post, put, patch ou delete")
             }
             collected.add(PageRoute {
                 route: route,
@@ -166,6 +190,7 @@ fn collect_pages(
                 static_segments: static_segments,
                 catch_all: route.has("/*"),
                 methods: methods,
+                api: api,
             })
         }
     }
@@ -196,7 +221,9 @@ fn sort_routes(routes: [PageRoute]): [PageRoute] {
     return sorted
 }
 
-pub fn generate(root: str, pages_path: str, public_path: str): int ! str {
+pub fn generate(root: str, config: ProjectConfig): int ! str {
+    let pages_path = config.pages
+    let public_path = config.public
     if pages_path == "" {
         return 0
     }
@@ -209,7 +236,13 @@ pub fn generate(root: str, pages_path: str, public_path: str): int ! str {
     }
     var routes: [PageRoute] = []
     routes = collect_pages(pages_path, pages_directory, "", routes)?
-    let not_found = fs.exists(join_path(pages_directory, "404.jabux"))
+    var not_found_module = ""
+    if fs.exists(join_path(pages_directory, "404.tsx")) {
+        not_found_module = "404"
+    } else if fs.exists(join_path(pages_directory, "404.jabux")) {
+        not_found_module = "404"
+    }
+    let not_found = not_found_module != ""
     if routes.length == 0 and !not_found {
         return 0
     }
@@ -222,14 +255,48 @@ pub fn generate(root: str, pages_path: str, public_path: str): int ! str {
         index = index + 1
     }
     if not_found {
-        source = source + "import " + jabu_string(pages_path.replace("\\", "/") + "/404") + " as JxNotFound\n"
+        source = source + "import " + jabu_string(pages_path.replace("\\", "/") + "/" + not_found_module) + " as JxNotFound\n"
     }
     source = source + "\nfn main() \{\n"
     source = source + "    let porta = (env.get(\"PORT\") ?? \"8080\").to_int() catch 8080\n"
     source = source + "    let rotas = [\n"
+    // Middleware do jabux.config.jabu, na ordem em que roda: registro
+    // primeiro (enxerga todo pedido), limite e CORS no meio, segurança
+    // por último (carimba os cabeçalhos também no 429 e no preflight).
+    if config.registro == "on" {
+        source = source + "        http.before(fn(req: http.Request): http.Response? \{\n"
+        source = source + "            print(\"\{req.method\} \{req.path\} \{http.real_ip(req)\}\")\n"
+        source = source + "            return none\n"
+        source = source + "        \}),\n"
+    }
+    let limite = limite_valores(config)
+    if limite.length == 2 {
+        source = source + "        http.limit({limite[0]}, {limite[1]}),\n"
+    }
+    let origens = cors_origens(config)
+    if origens.length > 0 {
+        var lista = ""
+        for origem in origens {
+            if lista != "" {
+                lista = lista + ", "
+            }
+            lista = lista + jabu_string(origem)
+        }
+        source = source + "        http.allow_from([" + lista + "]),\n"
+    }
+    if config.seguranca == "on" {
+        source = source + "        http.after(fn(req: http.Request, res: http.Response): http.Response \{\n"
+        source = source + "            var resposta = http.with_header(res, \"X-Content-Type-Options\", \"nosniff\")\n"
+        source = source + "            resposta = http.with_header(resposta, \"Referrer-Policy\", \"strict-origin-when-cross-origin\")\n"
+        source = source + "            resposta = http.with_header(resposta, \"Permissions-Policy\", \"camera=(), microphone=(), geolocation=()\")\n"
+        source = source + "            return http.with_header(resposta, \"X-Frame-Options\", \"DENY\")\n"
+        source = source + "        \}),\n"
+    }
     index = 0
     for route in routes {
-        source = source + "        http.get(" + jabu_string(route.route) + ", JxPage{index}.page),\n"
+        if !route.api {
+            source = source + "        http.get(" + jabu_string(route.route) + ", JxPage{index}.page),\n"
+        }
         for method in route.methods {
             source = source + "        http." + method + "(" + jabu_string(route.route) + ", JxPage{index}." + method + "),\n"
         }
@@ -247,7 +314,7 @@ pub fn generate(root: str, pages_path: str, public_path: str): int ! str {
     source = source + "    \}\n"
     source = source + "\}\n"
     if not_found {
-        // pages/404.jabux is written like any page: the 404 comes from here
+        // pages/404.tsx (ou .jabux) is written like any page: the 404 comes from here
         source = source + "\nfn jx_not_found(req: http.Request): http.Response \{\n"
         source = source + "    var resposta = JxNotFound.page(req)\n"
         source = source + "    if resposta.status == 200 \{\n"

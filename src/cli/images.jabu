@@ -1,0 +1,196 @@
+// Variantes de imagem do build: pra cada .png/.jpg/.jpeg de public/,
+// gera os tamanhos menores de `larguras` em public/_jabux/img/ (mesma
+// subpasta, nome com "-<largura>" antes da extensão), que é onde o
+// <Image> de jabux/image procura no srcset. Só gera variante menor que
+// a original — nunca aumenta imagem. Foto de celular é endireitada pelo
+// EXIF (auto_orient) e a variante salva não leva o EXIF junto (nem o
+// GPS). Imagem que falhar vira aviso e o build segue: foto quebrada não
+// pode derrubar o site. SVG fica de fora (vetor já escala sozinho).
+
+import jabu/fs
+import jabu/image
+import "config": ProjectConfig, larguras_valores
+
+fn join_path(left: str, right: str): str {
+    if left == "" or left == "." {
+        return right
+    }
+    if left.ends_with("/") or left.ends_with("\\") {
+        return left + right
+    }
+    return left + "/" + right
+}
+
+fn eh_imagem(filename: str): bool {
+    let minusculo = filename.lower()
+    return minusculo.ends_with(".png") or minusculo.ends_with(".jpg") or minusculo.ends_with(".jpeg")
+}
+
+// Cria a pasta e as de cima dela, uma a uma (make_folder não garante
+// criar a árvore inteira de uma vez).
+fn garantir_pasta(path: str): bool {
+    if path == "" or path == "." or fs.is_folder(path) {
+        return true
+    }
+    let partes = path.replace("\\", "/").split("/")
+    var atual = ""
+    if path.starts_with("/") {
+        atual = "/"
+    }
+    for parte in partes {
+        if parte == "" or parte == "." {
+            continue
+        }
+        if atual != "" and atual != "/" {
+            atual = atual + "/"
+        }
+        atual = atual + parte
+        if !fs.is_folder(atual) {
+            fs.make_folder(atual) catch e {
+                print("jabux: aviso: não consegui criar {atual}: {e}")
+                return false
+            }
+        }
+    }
+    return true
+}
+
+fn pasta_de(path: str): str {
+    let normalizado = path.replace("\\", "/")
+    var corte = -1
+    var i = 0
+    for letra in normalizado.chars() {
+        if letra == "/" {
+            corte = i
+        }
+        i = i + 1
+    }
+    if corte <= 0 {
+        return ""
+    }
+    return normalizado.slice(0, corte)
+}
+
+// "fotos/praia.jpg" em 640 -> "fotos/praia-640.jpg" (relativo a
+// public/_jabux/img/). Mesma regra do variante() de jabux/image.
+fn nome_variante(relative: str, largura: int): str {
+    var ponto = -1
+    var i = 0
+    for letra in relative.chars() {
+        if letra == "." {
+            ponto = i
+        }
+        if letra == "/" {
+            ponto = -1
+        }
+        i = i + 1
+    }
+    if ponto <= 0 {
+        return relative
+    }
+    return relative.slice(0, ponto) + "-{largura}" + relative.slice(ponto, relative.length)
+}
+
+// Gera as variantes de uma imagem; devolve quantas saíram.
+fn gerar_variantes(origem: str, relative: str, destino_base: str, larguras: [int]): int {
+    let info = image.info(origem) catch e {
+        print("jabux: aviso: pulei {origem} ({e})")
+        return 0
+    }
+    // orientação 5 a 8 = foto deitada: largura e altura trocam de lugar
+    var largura_real = info.width
+    var altura_real = info.height
+    if info.orientation >= 5 and info.orientation <= 8 {
+        largura_real = info.height
+        altura_real = info.width
+    }
+    var menores: [int] = []
+    for largura in larguras {
+        if largura < largura_real {
+            menores.add(largura)
+        }
+    }
+    if menores.length == 0 {
+        return 0
+    }
+    let foto = image.load(origem) catch e {
+        print("jabux: aviso: pulei {origem} ({e})")
+        return 0
+    }
+    let em_pe = foto.auto_orient()
+    var geradas = 0
+    for largura in menores {
+        let destino = join_path(destino_base, nome_variante(relative, largura))
+        if !garantir_pasta(pasta_de(destino)) {
+            continue
+        }
+        var altura = altura_real * largura / largura_real
+        if altura < 1 {
+            altura = 1
+        }
+        // cópia por variante: resize mexe nos pixels da imagem
+        let variante = em_pe.copy().resize(largura, altura, "lanczos") catch e {
+            print("jabux: aviso: não consegui gerar {destino}: {e}")
+            continue
+        }
+        var salvou = true
+        if destino.lower().ends_with(".png") {
+            variante.save_png(destino) catch e {
+                print("jabux: aviso: não consegui gerar {destino}: {e}")
+                salvou = false
+            }
+        } else {
+            variante.save_jpg(destino, 82) catch e {
+                print("jabux: aviso: não consegui gerar {destino}: {e}")
+                salvou = false
+            }
+        }
+        if salvou {
+            geradas = geradas + 1
+        }
+    }
+    return geradas
+}
+
+fn varrer(public_directory: str, relative_directory: str, destino_base: str, larguras: [int]): int {
+    let directory = join_path(public_directory, relative_directory)
+    let names = fs.list(directory) catch e {
+        print("jabux: aviso: não consegui listar {directory}: {e}")
+        return 0
+    }
+    var total = 0
+    for filename in names {
+        if filename.starts_with(".") {
+            continue
+        }
+        let relative = join_path(relative_directory, filename)
+        let full_path = join_path(public_directory, relative)
+        if fs.is_folder(full_path) {
+            // _jabux é onde as variantes moram: nunca processar a si mesmo
+            if filename != "_jabux" {
+                total = total + varrer(public_directory, relative, destino_base, larguras)
+            }
+        } else if eh_imagem(filename) {
+            total = total + gerar_variantes(full_path, relative, destino_base, larguras)
+        }
+    }
+    return total
+}
+
+// Roda no build quando `imagens: "on"`. Devolve quantas variantes
+// gerou; falha de imagem individual é aviso, nunca erro do build.
+pub fn generate_images(root: str, config: ProjectConfig): int {
+    if config.imagens != "on" or config.public == "" {
+        return 0
+    }
+    let public_directory = join_path(root, config.public)
+    if !fs.is_folder(public_directory) {
+        return 0
+    }
+    let destino_base = join_path(public_directory, "_jabux/img")
+    let total = varrer(public_directory, "", destino_base, larguras_valores(config))
+    if total > 0 {
+        print("imagens: {total} variante(s) em {destino_base}")
+    }
+    return total
+}

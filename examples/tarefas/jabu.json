@@ -1,0 +1,13 @@
+{
+  "name": "tarefas",
+  "version": "0.1.0",
+  "main": "build/main.jabu",
+  "scripts": {
+    "dev": "jabu run jabu_modules/jabux/bin/jabux.jabu build . && jabu run build/main.jabu",
+    "gerar": "jabu run jabu_modules/jabux/bin/jabux.jabu build .",
+    "start": "jabu run build/main.jabu"
+  },
+  "dependencies": {
+    "jabux": "0.5.0"
+  }
+}

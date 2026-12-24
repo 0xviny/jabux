@@ -112,6 +112,9 @@ fn after_keyword(text: str, keyword: str): str? {
 
 pub fn classify(content: str): Classify {
     var t = content.trim()
+    if t.starts_with("/*") and t.ends_with("*/") {
+        return Classify { kind: "comment" }
+    }
     if t.starts_with(":") {
         t = t.slice(1, t.length).trim()
     }
@@ -129,7 +132,9 @@ pub fn classify(content: str): Classify {
     }
     if let rest = after_keyword(t, "if") {
         let payload = rest.trim()
-        if payload != "" {
+        // `if cond { "a" } else { "b" }` é expressão (if como valor),
+        // não bloco de template: bloco é só `{if cond}`.
+        if payload != "" and !payload.has("\{") {
             return Classify { kind: "if", payload: payload }
         }
     }
@@ -675,6 +680,39 @@ pub fn is_script_or_style(name: str): bool {
     return n == "script" or n == "style"
 }
 
+// Sintaxe React em elemento HTML: `className`/`htmlFor` viram HTML.
+pub fn html_attribute_name(name: str): str {
+    if name == "className" { return "class" }
+    if name == "htmlFor" { return "for" }
+    return name
+}
+
+// `onclick`, `onClick`, `onsubmit`...: atributo de evento do HTML.
+// Qualquer `on*` em elemento HTML é erro de compilação, literal ou
+// dinâmico: o JabuX não gera JavaScript (interação é hx-* ou formulário).
+// Em componente, `onClick` continua sendo só o nome de uma prop.
+pub fn is_event_attribute(name: str): bool {
+    if name.length <= 2 {
+        return false
+    }
+    if name.slice(0, 2).lower() != "on" {
+        return false
+    }
+    return is_ident_start(name.slice(2, 3)) and name.slice(2, 3) != "_"
+}
+
+// Atributos booleanos do HTML: `disabled={expr}` só entra se for verdade.
+pub fn is_boolean_attribute(name: str): bool {
+    let n = name.lower()
+    if n == "disabled" or n == "checked" or n == "selected" { return true }
+    if n == "readonly" or n == "required" or n == "autofocus" { return true }
+    if n == "autoplay" or n == "controls" or n == "loop" { return true }
+    if n == "muted" or n == "open" or n == "hidden" { return true }
+    if n == "multiple" or n == "novalidate" or n == "formnovalidate" { return true }
+    if n == "async" or n == "defer" { return true }
+    return false
+}
+
 pub fn is_url_attribute(name: str): bool {
     let n = name.lower()
     if n == "href" or n == "src" or n == "action" or n == "formaction" { return true }
@@ -697,6 +735,10 @@ pub fn clean_module_path(path: str): str {
     }
     if clean.ends_with(".jabu") {
         clean = clean.slice(0, clean.length - 5)
+    } else if clean.ends_with(".jabux") {
+        clean = clean.slice(0, clean.length - 6)
+    } else if clean.ends_with(".tsx") {
+        clean = clean.slice(0, clean.length - 4)
     }
     return clean
 }

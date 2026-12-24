@@ -1,9 +1,16 @@
 import jabu/http: Request, Response
 
 pub fn page(req: Request): Response {
-    return <Layout titulo="Sobre">
-        <h1>Sobre</h1>
-        <p>Esta página é o arquivo <code>pages/sobre.jabux</code>.</p>
-        <p>O HTML sai pronto do servidor: o navegador não precisa rodar nenhum framework.</p>
+    return <Layout titulo="Sobre" atual="/sobre">
+        <h1 class="text-3xl font-bold tracking-tight text-white">Sobre</h1>
+        <p class="mt-3 max-w-2xl text-slate-300">
+            Esta página é o arquivo <code class="rounded bg-white/10 px-1.5 py-0.5 text-sm">pages/sobre.jabux</code>.
+            Arquivos <code class="rounded bg-white/10 px-1.5 py-0.5 text-sm">.jabux</code> e
+            <code class="rounded bg-white/10 px-1.5 py-0.5 text-sm">.tsx</code> convivem no mesmo projeto.
+        </p>
+        <p class="mt-3 max-w-2xl text-slate-300">
+            O HTML sai pronto do servidor: o navegador não precisa rodar nenhum framework.
+            A interatividade fica com o HTMX.
+        </p>
     </Layout>
 }

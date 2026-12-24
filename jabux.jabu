@@ -20,6 +20,43 @@ pub fn raw(value: str): str {
     return value
 }
 
+// HTML pronto para entrar na página, sem escapar de novo. Um componente
+// com `children: Html` recebe os filhos já renderizados neste tipo, e
+// `{children}` dentro dele entra cru; prop `Html` também nunca é
+// re-escapada. Texto comum continua `str` e é escapado normalmente.
+pub struct Html {
+    valor: str
+}
+
+// Texto comum virando Html: escapa antes de embrulhar.
+pub fn texto_html(s: str): Html {
+    return Html { valor: escape_html(s) }
+}
+
+// HTML em que você confia (já renderizado/escapado): embrulha sem escapar.
+pub fn html_confiavel(s: str): Html {
+    return Html { valor: s }
+}
+
+// Outro nome para `html_confiavel`, no espírito do `{raw(...)}`.
+pub fn raw_html(s: str): Html {
+    return Html { valor: s }
+}
+
+// Junta pedaços de Html num só.
+pub fn juntar_html(partes: [Html]): Html {
+    var valores: [str] = []
+    for parte in partes {
+        valores.add(parte.valor)
+    }
+    return Html { valor: valores.join("") }
+}
+
+// O HTML final, como texto, para montar a resposta.
+pub fn render_html(h: Html): str {
+    return h.valor
+}
+
 // Junta pedaços de HTML (o acumulador dos templates usa `list.join("")`).
 pub fn join(parts: [str]): str {
     return parts.join("")
@@ -60,4 +97,17 @@ pub fn safe_url(url: str): str {
         return clean
     }
     return "#"
+}
+
+// Junta classes ignorando as vazias, no espírito do clsx:
+// `cx(["card", class_if(ativo, "card-ativo"), className])`
+pub fn cx(parts: [str]): str {
+    var kept: [str] = []
+    for part in parts {
+        let clean = part.trim()
+        if clean != "" {
+            kept.add(clean)
+        }
+    }
+    return kept.join(" ")
 }

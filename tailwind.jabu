@@ -1,0 +1,1305 @@
+// Tailwind embutido do JabuX: motor de utilitários próprio, sem Node.
+//
+// O build varre os literais de classe dos fontes (.jabux/.tsx/.jabu) e gera
+// `public/jabux.css` só com o que é usado: utilidades estilo Tailwind,
+// variantes (hover:, focus:, dark:, sm/md/lg/xl/2xl, group-hover:),
+// valores arbitrários (w-[320px], bg-[#171226]), opacidade (bg-black/50)
+// e cores customizadas do jabux.config.jabu. Classe desconhecida é
+// ignorada, sem quebrar o build.
+//
+// Uso direto, se quiser gerar CSS na mão:
+//   import "jabux/tailwind": generate_css
+//   let css = generate_css(["flex", "gap-4", "hover:bg-violet-500"], "")
+
+const ESPACAMENTO = {
+    "0": "0px",
+    "px": "1px",
+    "0.5": "0.125rem",
+    "1": "0.25rem",
+    "1.5": "0.375rem",
+    "2": "0.5rem",
+    "2.5": "0.625rem",
+    "3": "0.75rem",
+    "3.5": "0.875rem",
+    "4": "1rem",
+    "5": "1.25rem",
+    "6": "1.5rem",
+    "7": "1.75rem",
+    "8": "2rem",
+    "9": "2.25rem",
+    "10": "2.5rem",
+    "11": "2.75rem",
+    "12": "3rem",
+    "14": "3.5rem",
+    "16": "4rem",
+    "20": "5rem",
+    "24": "6rem",
+    "28": "7rem",
+    "32": "8rem",
+    "36": "9rem",
+    "40": "10rem",
+    "44": "11rem",
+    "48": "12rem",
+    "52": "13rem",
+    "56": "14rem",
+    "60": "15rem",
+    "64": "16rem",
+    "72": "18rem",
+    "80": "20rem",
+    "88": "22rem",
+    "96": "24rem",
+}
+
+const PALETA = {
+    "slate": "f8fafc f1f5f9 e2e8f0 cbd5e1 94a3b8 64748b 475569 334155 1e293b 0f172a 020617",
+    "gray": "f9fafb f3f4f6 e5e7eb d1d5db 9ca3af 6b7280 4b5563 374151 1f2937 111827 030712",
+    "zinc": "fafafa f4f4f5 e4e4e7 d4d4d8 a1a1aa 71717a 52525b 3f3f46 27272a 18181b 09090b",
+    "neutral": "fafafa f5f5f5 e5e5e5 d4d4d4 a3a3a3 737373 525252 404040 262626 171717 0a0a0a",
+    "stone": "fafaf9 f5f5f4 e7e5e4 d6d3d1 a8a29e 78716c 57534e 44403c 292524 1c1917 0c0a09",
+    "red": "fef2f2 fee2e2 fecaca fca5a5 f87171 ef4444 dc2626 b91c1c 991b1b 7f1d1d 450a0a",
+    "orange": "fff7ed ffedd5 fed7aa fdba74 fb923c f97316 ea580c c2410c 9a3412 7c2d12 431407",
+    "amber": "fffbeb fef3c7 fde68a fcd34d fbbf24 f59e0b d97706 b45309 92400e 78350f 451a03",
+    "yellow": "fefce8 fef9c3 fef08a fde047 facc15 eab308 ca8a04 a16207 854d0e 713f12 422006",
+    "lime": "f7fee7 ecfccb d9f99d bef264 a3e635 84cc16 65a30d 4d7c0f 3f6212 365314 1a2e05",
+    "green": "f0fdf4 dcfce7 bbf7d0 86efac 4ade80 22c55e 16a34a 15803d 166534 14532d 052e16",
+    "emerald": "ecfdf5 d1fae5 a7f3d0 6ee7b7 34d399 10b981 059669 047857 065f46 064e3b 022c22",
+    "teal": "f0fdfa ccfbf1 99f6e4 5eead4 2dd4bf 14b8a6 0d9488 0f766e 115e59 134e4a 042f2e",
+    "cyan": "ecfeff cffafe a5f3fc 67e8f9 22d3ee 06b6d4 0891b2 0e7490 155e75 164e63 083344",
+    "sky": "f0f9ff e0f2fe bae6fd 7dd3fc 38bdf8 0ea5e9 0284c7 0369a1 075985 0c4a6e 082f49",
+    "blue": "eff6ff dbeafe bfdbfe 93c5fd 60a5fa 3b82f6 2563eb 1d4ed8 1e40af 1e3a8a 172554",
+    "indigo": "eef2ff e0e7ff c7d2fe a5b4fc 818cf8 6366f1 4f46e5 4338ca 3730a3 312e81 1e1b4b",
+    "violet": "f5f3ff ede9fe ddd6fe c4b5fd a78bfa 8b5cf6 7c3aed 6d28d9 5b21b6 4c1d95 2e1065",
+    "purple": "faf5ff f3e8ff e9d5ff d8b4fe c084fc a855f7 9333ea 7e22ce 6b21a8 581c87 3b0764",
+    "fuchsia": "fdf4ff fae8ff f5d0fe f0abfc e879f9 d946ef c026d3 a21caf 86198f 701a75 4a044e",
+    "pink": "fdf2f8 fce7f3 fbcfe8 f9a8d4 f472b6 ec4899 db2777 be185d 9d174d 831843 500724",
+    "rose": "fff1f2 ffe4e6 fecdd3 fda4af fb7185 f43f5e e11d48 be123c 9f1239 881337 4c0519",
+}
+
+const ESTATICAS = {
+    "block": "display:block",
+    "inline-block": "display:inline-block",
+    "inline": "display:inline",
+    "flex": "display:flex",
+    "inline-flex": "display:inline-flex",
+    "grid": "display:grid",
+    "inline-grid": "display:inline-grid",
+    "hidden": "display:none",
+    "contents": "display:contents",
+    "table": "display:table",
+    "static": "position:static",
+    "fixed": "position:fixed",
+    "absolute": "position:absolute",
+    "relative": "position:relative",
+    "sticky": "position:sticky",
+    "visible": "visibility:visible",
+    "invisible": "visibility:hidden",
+    "collapse": "visibility:collapse",
+    "box-border": "box-sizing:border-box",
+    "box-content": "box-sizing:content-box",
+    "float-left": "float:left",
+    "float-right": "float:right",
+    "float-none": "float:none",
+    "clear-both": "clear:both",
+    "clear-left": "clear:left",
+    "clear-right": "clear:right",
+    "clear-none": "clear:none",
+    "overflow-auto": "overflow:auto",
+    "overflow-hidden": "overflow:hidden",
+    "overflow-visible": "overflow:visible",
+    "overflow-scroll": "overflow:scroll",
+    "overflow-x-auto": "overflow-x:auto",
+    "overflow-x-hidden": "overflow-x:hidden",
+    "overflow-y-auto": "overflow-y:auto",
+    "overflow-y-hidden": "overflow-y:hidden",
+    "flex-row": "flex-direction:row",
+    "flex-row-reverse": "flex-direction:row-reverse",
+    "flex-col": "flex-direction:column",
+    "flex-col-reverse": "flex-direction:column-reverse",
+    "flex-wrap": "flex-wrap:wrap",
+    "flex-wrap-reverse": "flex-wrap:wrap-reverse",
+    "flex-nowrap": "flex-wrap:nowrap",
+    "flex-1": "flex:1 1 0%",
+    "flex-auto": "flex:1 1 auto",
+    "flex-initial": "flex:0 1 auto",
+    "flex-none": "flex:none",
+    "grow": "flex-grow:1",
+    "grow-0": "flex-grow:0",
+    "shrink": "flex-shrink:1",
+    "shrink-0": "flex-shrink:0",
+    "items-start": "align-items:flex-start",
+    "items-end": "align-items:flex-end",
+    "items-center": "align-items:center",
+    "items-baseline": "align-items:baseline",
+    "items-stretch": "align-items:stretch",
+    "justify-start": "justify-content:flex-start",
+    "justify-end": "justify-content:flex-end",
+    "justify-center": "justify-content:center",
+    "justify-between": "justify-content:space-between",
+    "justify-around": "justify-content:space-around",
+    "justify-evenly": "justify-content:space-evenly",
+    "content-start": "align-content:flex-start",
+    "content-end": "align-content:flex-end",
+    "content-center": "align-content:center",
+    "content-between": "align-content:space-between",
+    "content-around": "align-content:space-around",
+    "content-evenly": "align-content:space-evenly",
+    "self-auto": "align-self:auto",
+    "self-start": "align-self:flex-start",
+    "self-end": "align-self:flex-end",
+    "self-center": "align-self:center",
+    "self-stretch": "align-self:stretch",
+    "self-baseline": "align-self:baseline",
+    "place-items-start": "place-items:start",
+    "place-items-end": "place-items:end",
+    "place-items-center": "place-items:center",
+    "place-items-stretch": "place-items:stretch",
+    "aspect-square": "aspect-ratio:1/1",
+    "aspect-video": "aspect-ratio:16/9",
+    "aspect-auto": "aspect-ratio:auto",
+    "italic": "font-style:italic",
+    "not-italic": "font-style:normal",
+    "underline": "text-decoration-line:underline",
+    "overline": "text-decoration-line:overline",
+    "line-through": "text-decoration-line:line-through",
+    "no-underline": "text-decoration-line:none",
+    "uppercase": "text-transform:uppercase",
+    "lowercase": "text-transform:lowercase",
+    "capitalize": "text-transform:capitalize",
+    "normal-case": "text-transform:none",
+    "text-left": "text-align:left",
+    "text-center": "text-align:center",
+    "text-right": "text-align:right",
+    "text-justify": "text-align:justify",
+    "font-sans": "font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
+    "font-serif": "font-family:ui-serif,Georgia,Cambria,'Times New Roman',serif",
+    "font-mono": "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace",
+    "antialiased": "-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale",
+    "truncate": "overflow:hidden;text-overflow:ellipsis;white-space:nowrap",
+    "text-ellipsis": "text-overflow:ellipsis",
+    "text-clip": "text-overflow:clip",
+    "whitespace-normal": "white-space:normal",
+    "whitespace-nowrap": "white-space:nowrap",
+    "whitespace-pre": "white-space:pre",
+    "whitespace-pre-line": "white-space:pre-line",
+    "whitespace-pre-wrap": "white-space:pre-wrap",
+    "break-normal": "overflow-wrap:normal;word-break:normal",
+    "break-words": "overflow-wrap:break-word",
+    "break-all": "word-break:break-all",
+    "list-none": "list-style-type:none",
+    "list-disc": "list-style-type:disc",
+    "list-decimal": "list-style-type:decimal",
+    "list-inside": "list-style-position:inside",
+    "list-outside": "list-style-position:outside",
+    "align-baseline": "vertical-align:baseline",
+    "align-top": "vertical-align:top",
+    "align-middle": "vertical-align:middle",
+    "align-bottom": "vertical-align:bottom",
+    "align-text-top": "vertical-align:text-top",
+    "align-text-bottom": "vertical-align:text-bottom",
+    "bg-fixed": "background-attachment:fixed",
+    "bg-local": "background-attachment:local",
+    "bg-scroll": "background-attachment:scroll",
+    "bg-cover": "background-size:cover",
+    "bg-contain": "background-size:contain",
+    "bg-auto": "background-size:auto",
+    "bg-center": "background-position:center",
+    "bg-top": "background-position:top",
+    "bg-bottom": "background-position:bottom",
+    "bg-left": "background-position:left",
+    "bg-right": "background-position:right",
+    "bg-repeat": "background-repeat:repeat",
+    "bg-no-repeat": "background-repeat:no-repeat",
+    "bg-repeat-x": "background-repeat:repeat-x",
+    "bg-repeat-y": "background-repeat:repeat-y",
+    "object-contain": "object-fit:contain",
+    "object-cover": "object-fit:cover",
+    "object-fill": "object-fit:fill",
+    "object-none": "object-fit:none",
+    "object-scale-down": "object-fit:scale-down",
+    "object-center": "object-position:center",
+    "object-top": "object-position:top",
+    "object-bottom": "object-position:bottom",
+    "object-left": "object-position:left",
+    "object-right": "object-position:right",
+    "border-solid": "border-style:solid",
+    "border-dashed": "border-style:dashed",
+    "border-dotted": "border-style:dotted",
+    "border-double": "border-style:double",
+    "border-none": "border-style:none",
+    "outline-none": "outline:2px solid transparent;outline-offset:2px",
+    "ring-inset": "--jx-ring-inset:inset",
+    "shadow-sm": "box-shadow:0 1px 2px 0 rgb(0 0 0/0.05)",
+    "shadow": "box-shadow:0 1px 3px 0 rgb(0 0 0/0.1),0 1px 2px -1px rgb(0 0 0/0.1)",
+    "shadow-md": "box-shadow:0 4px 6px -1px rgb(0 0 0/0.1),0 2px 4px -2px rgb(0 0 0/0.1)",
+    "shadow-lg": "box-shadow:0 10px 15px -3px rgb(0 0 0/0.1),0 4px 6px -4px rgb(0 0 0/0.1)",
+    "shadow-xl": "box-shadow:0 20px 25px -5px rgb(0 0 0/0.1),0 8px 10px -6px rgb(0 0 0/0.1)",
+    "shadow-2xl": "box-shadow:0 25px 50px -12px rgb(0 0 0/0.25)",
+    "shadow-inner": "box-shadow:inset 0 2px 4px 0 rgb(0 0 0/0.05)",
+    "shadow-none": "box-shadow:0 0 #0000",
+    "cursor-pointer": "cursor:pointer",
+    "cursor-default": "cursor:default",
+    "cursor-wait": "cursor:wait",
+    "cursor-text": "cursor:text",
+    "cursor-move": "cursor:move",
+    "cursor-not-allowed": "cursor:not-allowed",
+    "cursor-grab": "cursor:grab",
+    "select-none": "user-select:none",
+    "select-text": "user-select:text",
+    "select-all": "user-select:all",
+    "select-auto": "user-select:auto",
+    "pointer-events-none": "pointer-events:none",
+    "pointer-events-auto": "pointer-events:auto",
+    "resize": "resize:both",
+    "resize-none": "resize:none",
+    "resize-x": "resize:horizontal",
+    "resize-y": "resize:vertical",
+    "appearance-none": "appearance:none",
+    "sr-only": "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border-width:0",
+    "not-sr-only": "position:static;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip:auto;white-space:normal",
+    "transition": "transition-property:color,background-color,border-color,text-decoration-color,fill,stroke,opacity,box-shadow,transform,filter,backdrop-filter;transition-timing-function:cubic-bezier(0.4,0,0.2,1);transition-duration:150ms",
+    "transition-all": "transition-property:all;transition-timing-function:cubic-bezier(0.4,0,0.2,1);transition-duration:150ms",
+    "transition-colors": "transition-property:color,background-color,border-color,text-decoration-color,fill,stroke;transition-timing-function:cubic-bezier(0.4,0,0.2,1);transition-duration:150ms",
+    "transition-opacity": "transition-property:opacity;transition-timing-function:cubic-bezier(0.4,0,0.2,1);transition-duration:150ms",
+    "transition-transform": "transition-property:transform;transition-timing-function:cubic-bezier(0.4,0,0.2,1);transition-duration:150ms",
+    "transition-none": "transition-property:none",
+    "ease-linear": "transition-timing-function:linear",
+    "ease-in": "transition-timing-function:cubic-bezier(0.4,0,1,1)",
+    "ease-out": "transition-timing-function:cubic-bezier(0,0,0.2,1)",
+    "ease-in-out": "transition-timing-function:cubic-bezier(0.4,0,0.2,1)",
+    "animate-none": "animation:none",
+    "animate-spin": "animation:jx-spin 1s linear infinite",
+    "animate-ping": "animation:jx-ping 1s cubic-bezier(0,0,0.2,1) infinite",
+    "animate-pulse": "animation:jx-pulse 2s cubic-bezier(0.4,0,0.6,1) infinite",
+    "animate-bounce": "animation:jx-bounce 1s infinite",
+    "transform": "transform:translate(var(--jx-tx,0),var(--jx-ty,0)) rotate(var(--jx-rotate,0)) scale(var(--jx-scale,1))",
+    "transform-none": "transform:none",
+    "origin-center": "transform-origin:center",
+    "origin-top": "transform-origin:top",
+    "origin-bottom": "transform-origin:bottom",
+    "origin-left": "transform-origin:left",
+    "origin-right": "transform-origin:right",
+    "border-t": "border-top-width:1px",
+    "border-r": "border-right-width:1px",
+    "border-b": "border-bottom-width:1px",
+    "border-l": "border-left-width:1px",
+    "border-x": "border-left-width:1px;border-right-width:1px",
+    "divide-x": "border-left-width:1px",
+    "divide-y": "border-top-width:1px",
+    "border-y": "border-top-width:1px;border-bottom-width:1px",
+    "backdrop-blur": "backdrop-filter:blur(8px)",
+    "backdrop-blur-sm": "backdrop-filter:blur(4px)",
+    "backdrop-blur-md": "backdrop-filter:blur(12px)",
+    "backdrop-blur-lg": "backdrop-filter:blur(16px)",
+    "backdrop-blur-none": "backdrop-filter:none",
+    "sepia": "filter:sepia(100%)",
+    "invert": "filter:invert(100%)",
+    "text-balance": "text-wrap:balance",
+    "text-pretty": "text-wrap:pretty",
+    "bg-clip-text": "-webkit-background-clip:text;background-clip:text",
+    "content-none": "content:none",
+    "hyphens-auto": "hyphens:auto",
+    "hyphens-none": "hyphens:none",
+    "break-keep": "word-break:keep-all",
+}
+
+const PSEUDO = {
+    "hover": ":hover",
+    "focus": ":focus",
+    "active": ":active",
+    "visited": ":visited",
+    "disabled": ":disabled",
+    "checked": ":checked",
+    "required": ":required",
+    "read-only": ":read-only",
+    "empty": ":empty",
+    "first": ":first-child",
+    "last": ":last-child",
+    "odd": ":nth-child(odd)",
+    "even": ":nth-child(even)",
+    "focus-within": ":focus-within",
+    "focus-visible": ":focus-visible",
+    "target": ":target",
+    "placeholder": "::placeholder",
+    "before": "::before",
+    "after": "::after",
+    "selection": "::selection",
+    "marker": "::marker",
+}
+
+const MIDIA = {
+    "sm": "(min-width:640px)",
+    "md": "(min-width:768px)",
+    "lg": "(min-width:1024px)",
+    "xl": "(min-width:1280px)",
+    "2xl": "(min-width:1536px)",
+    "max-sm": "(max-width:639px)",
+    "max-md": "(max-width:767px)",
+    "max-lg": "(max-width:1023px)",
+    "max-xl": "(max-width:1279px)",
+    "dark": "(prefers-color-scheme:dark)",
+    "motion-safe": "(prefers-reduced-motion:no-preference)",
+    "motion-reduce": "(prefers-reduced-motion:reduce)",
+    "print": "print",
+    "portrait": "(orientation:portrait)",
+    "landscape": "(orientation:landscape)",
+}
+
+const KEYFRAMES = {
+    "jx-spin": "@keyframes jx-spin\{to\{transform:rotate(360deg)\}\}",
+    "jx-ping": "@keyframes jx-ping\{75%,100%\{transform:scale(2);opacity:0\}\}",
+    "jx-pulse": "@keyframes jx-pulse\{50%\{opacity:0.5\}\}",
+    "jx-bounce": "@keyframes jx-bounce\{0%,100%\{transform:translateY(-25%);animation-timing-function:cubic-bezier(0.8,0,1,1)\}50%\{transform:none;animation-timing-function:cubic-bezier(0,0,0.2,1)\}\}",
+}
+
+const FONTES = {
+    "xs": "0.75rem|1rem",
+    "sm": "0.875rem|1.25rem",
+    "base": "1rem|1.5rem",
+    "lg": "1.125rem|1.75rem",
+    "xl": "1.25rem|1.75rem",
+    "2xl": "1.5rem|2rem",
+    "3xl": "1.875rem|2.25rem",
+    "4xl": "2.25rem|2.5rem",
+    "5xl": "3rem|1",
+    "6xl": "3.75rem|1",
+    "7xl": "4.5rem|1",
+    "8xl": "6rem|1",
+    "9xl": "8rem|1",
+}
+
+const PREFLIGHT = "*,::before,::after\{box-sizing:border-box;border:0 solid #e5e7eb\}html\{line-height:1.5;-webkit-text-size-adjust:100%;font-family:ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif\}body\{margin:0;line-height:inherit\}h1,h2,h3,h4,h5,h6\{font-size:inherit;font-weight:inherit;margin:0\}p,figure,blockquote,dl,dd\{margin:0\}a\{color:inherit;text-decoration:inherit\}button,input,select,textarea\{font:inherit;color:inherit;margin:0;padding:0;background:transparent\}button\{cursor:pointer\}img,video\{max-width:100%;height:auto;display:block\}ul,ol\{list-style:none;margin:0;padding:0\}[hidden]\{display:none\}"
+
+// -- utilidades internas ----------------------------------------------------
+
+fn depois(nome: str, prefixo: str): str? {
+    if nome.starts_with(prefixo + "-") {
+        return nome.slice(prefixo.length + 1, nome.length)
+    }
+    return none
+}
+
+fn so_digitos(texto: str): bool {
+    if texto == "" {
+        return false
+    }
+    for c in texto.chars() {
+        if !"0123456789".has(c) {
+            return false
+        }
+    }
+    return true
+}
+
+fn numero(texto: str): int {
+    return texto.to_int() catch -1
+}
+
+// 50 -> "0.5", 5 -> "0.05", 100 -> "1" (sem float na Jabu)
+fn fracao_texto(centesimos: int): str {
+    if centesimos >= 100 {
+        return "1"
+    }
+    if centesimos <= 0 {
+        return "0"
+    }
+    var resto = "{centesimos}"
+    if centesimos < 10 {
+        resto = "0{centesimos}"
+    }
+    while resto.ends_with("0") {
+        resto = resto.slice(0, resto.length - 1)
+    }
+    return "0.{resto}"
+}
+
+// a/b em porcentagem com até 6 casas: 1/3 -> "33.333333%"
+fn porcentagem(a: int, b: int): str {
+    let escalado = a * 100 * 1000000 / b
+    let inteiro = escalado / 1000000
+    var resto = escalado % 1000000
+    if resto == 0 {
+        return "{inteiro}%"
+    }
+    var digitos = ""
+    var divisor = 100000
+    while divisor >= 1 {
+        digitos = digitos + "{resto / divisor}"
+        resto = resto % divisor
+        divisor = divisor / 10
+    }
+    while digitos.ends_with("0") {
+        digitos = digitos.slice(0, digitos.length - 1)
+    }
+    return "{inteiro}.{digitos}%"
+}
+
+fn arbitrario(chave: str): str? {
+    if chave.starts_with("[") and chave.ends_with("]") and chave.length > 2 {
+        return chave.slice(1, chave.length - 1).replace("_", " ")
+    }
+    return none
+}
+
+fn valor_espacamento(chave: str, negativo: bool): str? {
+    let valor = ESPACAMENTO.get(chave) ?? ""
+    if valor == "" {
+        return none
+    }
+    if negativo and valor != "0px" {
+        return "-" + valor
+    }
+    return valor
+}
+
+fn valor_tamanho(chave: str, negativo: bool): str? {
+    if let arb = arbitrario(chave) {
+        if negativo and !arb.starts_with("-") {
+            return "-" + arb
+        }
+        return arb
+    }
+    let partes = chave.split("/")
+    if partes.length == 2 and so_digitos(partes[0]) and so_digitos(partes[1]) and numero(partes[1]) > 0 {
+        let pct = porcentagem(numero(partes[0]), numero(partes[1]))
+        if negativo {
+            return "-" + pct
+        }
+        return pct
+    }
+    if let esp = valor_espacamento(chave, negativo) {
+        return esp
+    }
+    var palavra = ""
+    if chave == "full" { palavra = "100%" }
+    if chave == "screen" { palavra = "100vw" }
+    if chave == "svw" { palavra = "100svw" }
+    if chave == "lvw" { palavra = "100lvw" }
+    if chave == "dvw" { palavra = "100dvw" }
+    if chave == "min" { palavra = "min-content" }
+    if chave == "max" { palavra = "max-content" }
+    if chave == "fit" { palavra = "fit-content" }
+    if chave == "auto" { palavra = "auto" }
+    if palavra == "" {
+        return none
+    }
+    if negativo and palavra != "auto" and so_digitos(palavra.slice(0, 1)) {
+        return "-" + palavra
+    }
+    return palavra
+}
+
+// Cores customizadas do config: "brand:#7a3ce0,accent:#ff8a3d"
+fn cores_customizadas(spec: str): {str: str} {
+    var cores: {str: str} = {}
+    for pedaco in spec.split(",") {
+        let partes = pedaco.split(":")
+        if partes.length == 2 {
+            let nome = partes[0].trim()
+            let valor = partes[1].trim()
+            if nome != "" and valor != "" {
+                cores[nome] = valor
+            }
+        }
+    }
+    return cores
+}
+
+fn valor_cor(nome: str, customizadas: {str: str}): str? {
+    let customizada = customizadas.get(nome) ?? ""
+    if customizada != "" {
+        return customizada
+    }
+    if nome == "black" { return "#000" }
+    if nome == "white" { return "#fff" }
+    if nome == "transparent" { return "transparent" }
+    if nome == "current" { return "currentColor" }
+    if nome == "inherit" { return "inherit" }
+    // violet-600: separa no último hífen
+    var corte = -1
+    var i = 0
+    for c in nome.chars() {
+        if c == "-" {
+            corte = i
+        }
+        i = i + 1
+    }
+    if corte <= 0 {
+        return none
+    }
+    let matiz = nome.slice(0, corte)
+    let tom = nome.slice(corte + 1, nome.length)
+    let tons = PALETA.get(matiz) ?? ""
+    if tons == "" {
+        return none
+    }
+    let ordem = ["50", "100", "200", "300", "400", "500", "600", "700", "800", "900", "950"]
+    var indice = -1
+    var j = 0
+    for candidato in ordem {
+        if candidato == tom {
+            indice = j
+        }
+        j = j + 1
+    }
+    if indice < 0 {
+        return none
+    }
+    return "#" + tons.split(" ")[indice]
+}
+
+fn hex_para_int(par: str): int {
+    var total = 0
+    for c in par.lower().chars() {
+        var digito = "0123456789abcdef".index_of(c) ?? 0
+        total = total * 16 + digito
+    }
+    return total
+}
+
+fn com_opacidade(cor: str, opacidade: str): str? {
+    if !so_digitos(opacidade) or numero(opacidade) > 100 {
+        return none
+    }
+    let alfa = fracao_texto(numero(opacidade))
+    if cor.starts_with("#") and (cor.length == 4 or cor.length == 7) {
+        var hex = cor.slice(1, cor.length)
+        if hex.length == 3 {
+            var expandido = ""
+            for c in hex.chars() {
+                expandido = expandido + c + c
+            }
+            hex = expandido
+        }
+        let r = hex_para_int(hex.slice(0, 2))
+        let g = hex_para_int(hex.slice(2, 4))
+        let b = hex_para_int(hex.slice(4, 6))
+        return "rgb({r} {g} {b}/{alfa})"
+    }
+    return "color-mix(in srgb,{cor} {opacidade}%,transparent)"
+}
+
+fn declaracoes(props: [str], valor: str): str {
+    var partes: [str] = []
+    for prop in props {
+        partes.add(prop + ":" + valor)
+    }
+    return partes.join(";")
+}
+
+// Resolve uma utilidade sem variantes. "" = desconhecida (ignorada).
+fn resolver(base: str, customizadas: {str: str}): str {
+    let estatica = ESTATICAS.get(base) ?? ""
+    if estatica != "" {
+        return estatica
+    }
+    if base == "container" {
+        return "width:100%"
+    }
+    var negativo = false
+    var nome = base
+    if nome.starts_with("-") {
+        negativo = true
+        nome = nome.slice(1, nome.length)
+    }
+
+    // espaçamento e posicionamento
+    let espacos = [
+        "gap-x|column-gap", "gap-y|row-gap", "gap|gap",
+        "px|padding-left,padding-right", "py|padding-top,padding-bottom",
+        "pt|padding-top", "pr|padding-right", "pb|padding-bottom",
+        "pl|padding-left", "p|padding",
+        "mx|margin-left,margin-right", "my|margin-top,margin-bottom",
+        "mt|margin-top", "mr|margin-right", "mb|margin-bottom",
+        "ml|margin-left", "m|margin",
+        "inset-x|left,right", "inset-y|top,bottom",
+        "inset|top,right,bottom,left",
+        "top|top", "right|right", "bottom|bottom", "left|left",
+        "indent|text-indent", "basis|flex-basis",
+        "space-x|margin-left", "space-y|margin-top",
+        "divide-x|border-left-width", "divide-y|border-top-width",
+    ]
+    for entrada in espacos {
+        let pedacos = entrada.split("|")
+        let prefixo = pedacos[0]
+        if let chave = depois(nome, prefixo) {
+            var valor = ""
+            if chave == "auto" and prefixo.starts_with("m") {
+                valor = "auto"
+            } else if chave == "full" and ["inset", "inset-x", "inset-y", "top", "right", "bottom", "left", "basis"].has(prefixo) {
+                valor = "100%"
+                if negativo {
+                    valor = "-100%"
+                }
+            } else if ["inset", "inset-x", "inset-y", "top", "right", "bottom", "left", "basis"].has(prefixo) {
+                valor = valor_tamanho(chave, negativo) ?? ""
+            } else if let arb = arbitrario(chave) {
+                valor = arb
+                if negativo and !valor.starts_with("-") {
+                    valor = "-" + valor
+                }
+            } else {
+                valor = valor_espacamento(chave, negativo) ?? ""
+            }
+            if valor == "" {
+                return ""
+            }
+            return declaracoes(pedacos[1].split(","), valor)
+        }
+    }
+
+    // tamanhos
+    let tamanhos = [
+        "min-w|min-width", "max-w|max-width", "min-h|min-height",
+        "max-h|max-height", "w|width", "h|height", "size|size",
+    ]
+    for entrada in tamanhos {
+        let pedacos = entrada.split("|")
+        let prefixo = pedacos[0]
+        if let chave = depois(nome, prefixo) {
+            var valor = ""
+            if prefixo == "max-w" {
+                let limites = {
+                    "none": "none", "xs": "20rem", "sm": "24rem", "md": "28rem",
+                    "lg": "32rem", "xl": "36rem", "2xl": "42rem", "3xl": "48rem",
+                    "4xl": "56rem", "5xl": "64rem", "6xl": "72rem", "7xl": "80rem",
+                    "prose": "65ch", "screen-sm": "640px", "screen-md": "768px",
+                    "screen-lg": "1024px", "screen-xl": "1280px",
+                    "screen-2xl": "1536px",
+                }
+                valor = limites.get(chave) ?? ""
+            }
+            if valor == "" and chave == "screen" and ["h", "min-h", "max-h"].has(prefixo) {
+                valor = "100vh"
+            }
+            if valor == "" and chave == "svh" { valor = "100svh" }
+            if valor == "" and chave == "dvh" { valor = "100dvh" }
+            if valor == "" and chave == "lvh" { valor = "100lvh" }
+            if valor == "" {
+                valor = valor_tamanho(chave, negativo) ?? ""
+            }
+            if valor == "" {
+                return ""
+            }
+            if pedacos[1] == "size" {
+                return "width:{valor};height:{valor}"
+            }
+            return pedacos[1] + ":" + valor
+        }
+    }
+
+    // grade
+    if let chave = depois(nome, "grid-cols") {
+        if chave == "none" { return "grid-template-columns:none" }
+        if chave == "subgrid" { return "grid-template-columns:subgrid" }
+        if let arb = arbitrario(chave) { return "grid-template-columns:{arb}" }
+        if so_digitos(chave) and numero(chave) >= 1 and numero(chave) <= 12 {
+            return "grid-template-columns:repeat({chave},minmax(0,1fr))"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "grid-rows") {
+        if chave == "none" { return "grid-template-rows:none" }
+        if let arb = arbitrario(chave) { return "grid-template-rows:{arb}" }
+        if so_digitos(chave) and numero(chave) >= 1 and numero(chave) <= 12 {
+            return "grid-template-rows:repeat({chave},minmax(0,1fr))"
+        }
+        return ""
+    }
+    let grade = [
+        "col-span|grid-column", "row-span|grid-row",
+        "col-start|grid-column-start", "col-end|grid-column-end",
+        "row-start|grid-row-start", "row-end|grid-row-end",
+    ]
+    for entrada in grade {
+        let pedacos = entrada.split("|")
+        if let chave = depois(nome, pedacos[0]) {
+            if chave == "full" and pedacos[0].has("span") {
+                return pedacos[1] + ":1/-1"
+            }
+            if chave == "auto" {
+                return pedacos[1] + ":auto"
+            }
+            if so_digitos(chave) {
+                if pedacos[0].has("span") {
+                    return pedacos[1] + ":span {chave}/span {chave}"
+                }
+                return pedacos[1] + ":" + chave
+            }
+            return ""
+        }
+    }
+    if let chave = depois(nome, "order") {
+        if chave == "first" { return "order:-9999" }
+        if chave == "last" { return "order:9999" }
+        if chave == "none" { return "order:0" }
+        if so_digitos(chave) {
+            if negativo {
+                return "order:-{chave}"
+            }
+            return "order:{chave}"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "z") {
+        if chave == "auto" { return "z-index:auto" }
+        if so_digitos(chave) {
+            if negativo {
+                return "z-index:-{chave}"
+            }
+            return "z-index:{chave}"
+        }
+        if let arb = arbitrario(chave) { return "z-index:{arb}" }
+        return ""
+    }
+
+    // tipografia
+    if let chave = depois(nome, "text") {
+        let fonte = FONTES.get(chave) ?? ""
+        if fonte != "" {
+            let partes = fonte.split("|")
+            return "font-size:{partes[0]};line-height:{partes[1]}"
+        }
+    }
+    if let chave = depois(nome, "font") {
+        let pesos = {
+            "thin": "100", "extralight": "200", "light": "300",
+            "normal": "400", "medium": "500", "semibold": "600",
+            "bold": "700", "extrabold": "800", "black": "900",
+        }
+        let peso = pesos.get(chave) ?? ""
+        if peso != "" {
+            return "font-weight:{peso}"
+        }
+        if let arb = arbitrario(chave) {
+            return "font-weight:{arb}"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "leading") {
+        let nomeadas = {
+            "none": "1", "tight": "1.25", "snug": "1.375", "normal": "1.5",
+            "relaxed": "1.625", "loose": "2",
+        }
+        let valor = nomeadas.get(chave) ?? ""
+        if valor != "" {
+            return "line-height:{valor}"
+        }
+        let espaco = valor_espacamento(chave, false) ?? ""
+        if espaco != "" {
+            return "line-height:{espaco}"
+        }
+        if let arb = arbitrario(chave) {
+            return "line-height:{arb}"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "tracking") {
+        let nomeadas = {
+            "tighter": "-0.05em", "tight": "-0.025em", "normal": "0em",
+            "wide": "0.025em", "wider": "0.05em", "widest": "0.1em",
+        }
+        let valor = nomeadas.get(chave) ?? ""
+        if valor != "" {
+            return "letter-spacing:{valor}"
+        }
+        if let arb = arbitrario(chave) {
+            return "letter-spacing:{arb}"
+        }
+        return ""
+    }
+
+    // bordas e raios
+    if nome == "border" {
+        return "border-width:1px"
+    }
+    let lados = [
+        "border-x|border-left-width,border-right-width",
+        "border-y|border-top-width,border-bottom-width",
+        "border-t|border-top-width", "border-r|border-right-width",
+        "border-b|border-bottom-width", "border-l|border-left-width",
+        "border|border-width",
+    ]
+    for entrada in lados {
+        let pedacos = entrada.split("|")
+        if let chave = depois(nome, pedacos[0]) {
+            if ["0", "2", "4", "8"].has(chave) {
+                return declaracoes(pedacos[1].split(","), chave + "px")
+            }
+            if let arb = arbitrario(chave) {
+                return declaracoes(pedacos[1].split(","), arb)
+            }
+        }
+    }
+    if nome == "rounded" {
+        return "border-radius:0.25rem"
+    }
+    let raios = [
+        "rounded-tl|border-top-left-radius",
+        "rounded-tr|border-top-right-radius",
+        "rounded-br|border-bottom-right-radius",
+        "rounded-bl|border-bottom-left-radius",
+        "rounded-t|border-top-left-radius,border-top-right-radius",
+        "rounded-r|border-top-right-radius,border-bottom-right-radius",
+        "rounded-b|border-bottom-right-radius,border-bottom-left-radius",
+        "rounded-l|border-bottom-left-radius,border-top-left-radius",
+        "rounded|border-radius",
+    ]
+    let tamanhos_raio = {
+        "none": "0px", "sm": "0.125rem", "md": "0.375rem", "lg": "0.5rem",
+        "xl": "0.75rem", "2xl": "1rem", "3xl": "1.5rem", "full": "9999px",
+    }
+    for entrada in raios {
+        let pedacos = entrada.split("|")
+        if let chave = depois(nome, pedacos[0]) {
+            var valor = tamanhos_raio.get(chave) ?? ""
+            if valor == "" {
+                valor = arbitrario(chave) ?? ""
+            }
+            if valor == "" {
+                return ""
+            }
+            return declaracoes(pedacos[1].split(","), valor)
+        }
+    }
+    if nome == "ring" {
+        return "box-shadow:0 0 0 3px var(--jx-ring-color,rgb(59 130 246/0.5))"
+    }
+    if let chave = depois(nome, "ring") {
+        if ["0", "1", "2", "4", "8"].has(chave) {
+            return "box-shadow:0 0 0 {chave}px var(--jx-ring-color,rgb(59 130 246/0.5))"
+        }
+    }
+    if let chave = depois(nome, "outline") {
+        if ["0", "1", "2", "4", "8"].has(chave) {
+            return "outline-width:{chave}px"
+        }
+    }
+
+    // gradiente
+    let direcoes = {
+        "bg-gradient-to-t": "to top", "bg-gradient-to-tr": "to top right",
+        "bg-gradient-to-r": "to right", "bg-gradient-to-br": "to bottom right",
+        "bg-gradient-to-b": "to bottom", "bg-gradient-to-bl": "to bottom left",
+        "bg-gradient-to-l": "to left", "bg-gradient-to-tl": "to top left",
+        "bg-linear-to-t": "to top", "bg-linear-to-r": "to right",
+        "bg-linear-to-b": "to bottom", "bg-linear-to-l": "to left",
+    }
+    let direcao = direcoes.get(nome) ?? ""
+    if direcao != "" {
+        return "background-image:linear-gradient({direcao},var(--jx-from,transparent),var(--jx-via,var(--jx-from,transparent)),var(--jx-to,transparent))"
+    }
+
+    // cores (com opacidade opcional: bg-black/50)
+    let cores = [
+        "bg|background-color", "text|color", "border|border-color",
+        "ring|--jx-ring-color", "fill|fill", "stroke|stroke",
+        "decoration|text-decoration-color", "caret|caret-color",
+        "accent|accent-color", "from|--jx-from", "via|--jx-via",
+        "to|--jx-to", "divide|border-color", "placeholder|color",
+    ]
+    for entrada in cores {
+        let pedacos = entrada.split("|")
+        if let chave = depois(nome, pedacos[0]) {
+            if let arb = arbitrario(chave) {
+                if pedacos[0] == "text" and !arb.starts_with("#") and !arb.starts_with("rgb") and !arb.starts_with("hsl") and !arb.starts_with("oklch") and !arb.starts_with("var(") {
+                    return "font-size:{arb}"
+                }
+                return pedacos[1] + ":" + arb
+            }
+            var nome_cor = chave
+            var opacidade = ""
+            let partes = chave.split("/")
+            if partes.length == 2 {
+                nome_cor = partes[0]
+                opacidade = partes[1]
+            }
+            var cor = valor_cor(nome_cor, customizadas) ?? ""
+            if cor == "" {
+                continue
+            }
+            if opacidade != "" {
+                cor = com_opacidade(cor, opacidade) ?? ""
+                if cor == "" {
+                    return ""
+                }
+            }
+            return pedacos[1] + ":" + cor
+        }
+    }
+
+    // efeitos e transformações numéricas
+    if let chave = depois(nome, "opacity") {
+        if so_digitos(chave) and numero(chave) <= 100 {
+            return "opacity:" + fracao_texto(numero(chave))
+        }
+        return ""
+    }
+    if let chave = depois(nome, "duration") {
+        if so_digitos(chave) {
+            return "transition-duration:{chave}ms"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "delay") {
+        if so_digitos(chave) {
+            return "transition-delay:{chave}ms"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "scale-x") {
+        if so_digitos(chave) {
+            return "--jx-scale-x:" + fracao_texto(numero(chave)) + ";transform:scaleX(var(--jx-scale-x))"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "scale-y") {
+        if so_digitos(chave) {
+            return "--jx-scale-y:" + fracao_texto(numero(chave)) + ";transform:scaleY(var(--jx-scale-y))"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "scale") {
+        if so_digitos(chave) {
+            var escala = fracao_texto(numero(chave))
+            if numero(chave) > 100 {
+                let inteiro = numero(chave) / 100
+                let resto = numero(chave) % 100
+                if resto == 0 {
+                    escala = "{inteiro}"
+                } else {
+                    escala = "{inteiro}." + fracao_texto(resto).slice(2, 4)
+                }
+            }
+            if negativo {
+                escala = "-" + escala
+            }
+            return "--jx-scale:{escala};transform:translate(var(--jx-tx,0),var(--jx-ty,0)) rotate(var(--jx-rotate,0)) scale(var(--jx-scale))"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "rotate") {
+        if so_digitos(chave) {
+            var graus = chave
+            if negativo {
+                graus = "-" + chave
+            }
+            return "--jx-rotate:{graus}deg;transform:translate(var(--jx-tx,0),var(--jx-ty,0)) rotate(var(--jx-rotate)) scale(var(--jx-scale,1))"
+        }
+        return ""
+    }
+    let translacoes = ["translate-x|--jx-tx", "translate-y|--jx-ty"]
+    for entrada in translacoes {
+        let pedacos = entrada.split("|")
+        if let chave = depois(nome, pedacos[0]) {
+            let valor = valor_tamanho(chave, negativo) ?? ""
+            if valor == "" {
+                return ""
+            }
+            return pedacos[1] + ":" + valor + ";transform:translate(var(--jx-tx,0),var(--jx-ty,0)) rotate(var(--jx-rotate,0)) scale(var(--jx-scale,1))"
+        }
+    }
+    if nome == "blur" {
+        return "filter:blur(8px)"
+    }
+    if let chave = depois(nome, "blur") {
+        let tamanhos_blur = {
+            "none": "0", "sm": "4px", "md": "12px", "lg": "16px",
+            "xl": "24px", "2xl": "40px", "3xl": "64px",
+        }
+        let valor = tamanhos_blur.get(chave) ?? ""
+        if valor != "" {
+            return "filter:blur({valor})"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "brightness") {
+        if so_digitos(chave) {
+            return "filter:brightness(" + fracao_texto(numero(chave)) + ")"
+        }
+        return ""
+    }
+    if let chave = depois(nome, "contrast") {
+        if so_digitos(chave) {
+            return "filter:contrast(" + fracao_texto(numero(chave)) + ")"
+        }
+        return ""
+    }
+    if nome == "grayscale" {
+        return "filter:grayscale(100%)"
+    }
+    if nome == "grayscale-0" {
+        return "filter:grayscale(0)"
+    }
+    if nome == "line-clamp-none" {
+        return "overflow:visible;display:block;-webkit-line-clamp:none"
+    }
+    if let chave = depois(nome, "line-clamp") {
+        if so_digitos(chave) {
+            return "overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:{chave}"
+        }
+        return ""
+    }
+    return ""
+}
+
+// -- variantes e geração ------------------------------------------------------
+
+fn dividir_variantes(token: str): [str] {
+    var partes: [str] = []
+    var profundidade = 0
+    var inicio = 0
+    var i = 0
+    for c in token.chars() {
+        if c == "[" {
+            profundidade = profundidade + 1
+        } else if c == "]" {
+            profundidade = profundidade - 1
+        } else if c == ":" and profundidade == 0 {
+            partes.add(token.slice(inicio, i))
+            inicio = i + 1
+        }
+        i = i + 1
+    }
+    partes.add(token.slice(inicio, token.length))
+    return partes
+}
+
+fn escapar_seletor(token: str): str {
+    var saida = ""
+    for c in token.chars() {
+        if "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".has(c) {
+            saida = saida + c
+        } else {
+            saida = saida + "\\" + c
+        }
+    }
+    return saida
+}
+
+pub fn preflight(): str {
+    return PREFLIGHT
+}
+
+// CSS de uma utilidade só (para @apply e testes). "" se desconhecida.
+pub fn utility_css(token: str, cores_spec: str): str {
+    return resolver(token, cores_customizadas(cores_spec))
+}
+
+// Gera o CSS das classes usadas, com preflight. `cores_spec` é o campo
+// `colors` do jabux.config.jabu ("brand:#7a3ce0,accent:#ff8a3d") ou "".
+pub fn generate_css(classes: [str], cores_spec: str): str {
+    return generate_css_sem_preflight(classes, cores_spec, true)
+}
+
+pub fn generate_css_sem_preflight(classes: [str], cores_spec: str, com_preflight: bool): str {
+    let customizadas = cores_customizadas(cores_spec)
+    var vistos: [str] = []
+    var regras: [str] = []
+    var midias: {str: [str]} = {}
+    var ordem_midias: [str] = []
+    var animacoes: [str] = []
+    var usa_container = false
+    for bruto in classes {
+        let token = bruto.trim()
+        if token == "" or vistos.has(token) {
+            continue
+        }
+        vistos.add(token)
+        let partes = dividir_variantes(token)
+        var base = partes[partes.length - 1]
+        var importante = false
+        if base.starts_with("!") {
+            importante = true
+            base = base.slice(1, base.length)
+        }
+        var declaracao = resolver(base, customizadas)
+        if declaracao == "" {
+            continue
+        }
+        if importante {
+            var pedacos: [str] = []
+            for pedaco in declaracao.split(";") {
+                if pedaco != "" {
+                    pedacos.add(pedaco + "!important")
+                }
+            }
+            declaracao = pedacos.join(";")
+        }
+        var pseudo = ""
+        var prefixo = ""
+        var consultas: [str] = []
+        var valida = true
+        var v = 0
+        while v < partes.length - 1 {
+            let variante = partes[v]
+            let pseudo_variante = PSEUDO.get(variante) ?? ""
+            let consulta = MIDIA.get(variante) ?? ""
+            if pseudo_variante != "" {
+                pseudo = pseudo + pseudo_variante
+            } else if consulta != "" {
+                consultas.add(consulta)
+            } else if variante == "group-hover" {
+                prefixo = ".group:hover "
+            } else if variante == "peer-focus" {
+                prefixo = ".peer:focus ~ "
+            } else if variante == "peer-checked" {
+                prefixo = ".peer:checked ~ "
+            } else {
+                valida = false
+            }
+            v = v + 1
+        }
+        if !valida {
+            continue
+        }
+        if base == "container" and partes.length == 1 {
+            usa_container = true
+        }
+        for nome_animacao in KEYFRAMES.keys() {
+            if declaracao.has("animation:" + nome_animacao) and !animacoes.has(nome_animacao) {
+                animacoes.add(nome_animacao)
+            }
+        }
+        var sufixo = ""
+        if base.starts_with("space-x-") or base.starts_with("space-y-") or base.starts_with("divide-") or base.starts_with("-space-x-") or base.starts_with("-space-y-") {
+            sufixo = " > :not([hidden]) ~ :not([hidden])"
+        }
+        let regra = prefixo + "." + escapar_seletor(token) + pseudo + sufixo + "\{" + declaracao + "\}"
+        if consultas.length > 0 {
+            let consulta = consultas.join(" and ")
+            var existentes = midias.get(consulta) ?? []
+            if existentes.length == 0 {
+                ordem_midias.add(consulta)
+            }
+            existentes.add(regra)
+            midias[consulta] = existentes
+        } else {
+            regras.add(regra)
+        }
+    }
+    var pedacos: [str] = []
+    if com_preflight {
+        pedacos.add(PREFLIGHT)
+    }
+    for regra in regras {
+        pedacos.add(regra)
+    }
+    if usa_container {
+        for largura in [640, 768, 1024, 1280, 1536] {
+            pedacos.add("@media (min-width:{largura}px)\{.container\{max-width:{largura}px\}\}")
+        }
+    }
+    // mídia responsiva em ordem crescente; o resto na ordem em que apareceu
+    let ordem_consultas = [
+        "(min-width:640px)", "(min-width:768px)", "(min-width:1024px)",
+        "(min-width:1280px)", "(min-width:1536px)",
+    ]
+    var emitidas: [str] = []
+    for consulta in ordem_consultas {
+        let regras_midia = midias.get(consulta) ?? []
+        if regras_midia.length > 0 {
+            pedacos.add("@media " + consulta + "\{" + regras_midia.join("") + "\}")
+            emitidas.add(consulta)
+        }
+    }
+    for consulta in ordem_midias {
+        if !emitidas.has(consulta) {
+            let regras_midia = midias.get(consulta) ?? []
+            pedacos.add("@media " + consulta + "\{" + regras_midia.join("") + "\}")
+        }
+    }
+    for nome_animacao in animacoes {
+        pedacos.add(KEYFRAMES.get(nome_animacao) ?? "")
+    }
+    return pedacos.join("")
+}
+
+// -- varredura de fontes ------------------------------------------------------
+
+// Candidatas a utilidade: tokens dentro de strings do fonte. Como no
+// Tailwind, a varredura é textual: classe montada por concatenação
+// ("bg-" + cor) não é detectada; escreva o literal inteiro.
+pub fn extract_classes(source: str): [str] {
+    let chars = source.chars()
+    var encontradas: [str] = []
+    var i = 0
+    while i < chars.length {
+        let c = chars[i]
+        if c == "\"" or c == "'" {
+            var j = i + 1
+            var conteudo = ""
+            while j < chars.length {
+                if chars[j] == "\\" and j + 1 < chars.length {
+                    conteudo = conteudo + chars[j + 1]
+                    j = j + 2
+                } else if chars[j] == c {
+                    break
+                } else {
+                    conteudo = conteudo + chars[j]
+                    j = j + 1
+                }
+            }
+            for bruto in conteudo.split(" ") {
+                var token = bruto.trim()
+                while token.ends_with(",") or token.ends_with(";") {
+                    token = token.slice(0, token.length - 1)
+                }
+                token = token.replace("\t", "").replace("\n", "").replace("\r", "")
+                if token != "" and token_valido(token) {
+                    encontradas.add(token)
+                }
+            }
+            i = j + 1
+        } else {
+            i = i + 1
+        }
+    }
+    return encontradas
+}
+
+fn token_valido(token: str): bool {
+    for c in token.chars() {
+        if !"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_:/.[]#%(),!".has(c) {
+            return false
+        }
+    }
+    return true
+}
+
+// Expande `@apply flex gap-2;` dentro do CSS próprio do projeto.
+pub fn expand_apply(css: str, cores_spec: str): str {
+    let customizadas = cores_customizadas(cores_spec)
+    var resultado = ""
+    var resto = css
+    while true {
+        let posicao = resto.index_of("@apply") ?? -1
+        if posicao < 0 {
+            return resultado + resto
+        }
+        let depois_apply = resto.slice(posicao + 6, resto.length)
+        let fim = depois_apply.index_of(";") ?? -1
+        if fim < 0 {
+            return resultado + resto
+        }
+        let lista = depois_apply.slice(0, fim)
+        if lista.has("\{") or lista.has("\}") {
+            return resultado + resto
+        }
+        var declaracoes: [str] = []
+        for token in lista.split(" ") {
+            let limpo = token.trim()
+            if limpo != "" {
+                let resolvida = resolver(limpo, customizadas)
+                if resolvida != "" {
+                    declaracoes.add(resolvida)
+                }
+            }
+        }
+        resultado = resultado + resto.slice(0, posicao)
+        if declaracoes.length > 0 {
+            resultado = resultado + declaracoes.join(";") + ";"
+        }
+        resto = depois_apply.slice(fim + 1, resto.length)
+    }
+    return resultado
+}

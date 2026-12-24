@@ -1,26 +1,54 @@
 import jabu/http: Request, Response
-import "jabux/forms": field
+import "jabux/forms": field, csrf_field, csrf_ok, required, email_error, min_length, first_error
+import "jabux/ui": Alert, Button, Input, Stack, Textarea
 
-// GET /contato mostra o formulário
-pub fn page(req: Request): Response {
-    return <Layout titulo="Contato">
-        <h1>Contato</h1>
-        <form method="post" action="/contato">
-            <label for="nome">Seu nome</label>
-            <input id="nome" name="nome" required />
-            <label for="mensagem">Mensagem</label>
-            <textarea id="mensagem" name="mensagem" rows="4"></textarea>
-            <button type="submit">Enviar</button>
+fn formulario(req: Request, nome: str, email: str, mensagem: str, erro: str): Response {
+    return <Layout titulo="Contato" atual="/contato">
+        <h1 class="text-3xl font-bold tracking-tight text-white">Contato</h1>
+        <p class="mt-2 text-slate-300">Formulário com CSRF e validação no servidor.</p>
+        {if erro != ""}
+            <Alert variant="danger" title="Confira o formulário" className="mt-6">{erro}</Alert>
+        {/if}
+        <form method="post" action="/contato" class="mt-6 max-w-lg">
+            {raw(csrf_field(req))}
+            <Stack>
+                <Input name="nome" label="Seu nome" value={nome} required />
+                <Input name="email" label="E-mail" type="email" value={email} required />
+                <Textarea name="mensagem" label="Mensagem" value={mensagem} rows={4} />
+                <div>
+                    <Button type="submit">Enviar</Button>
+                </div>
+            </Stack>
         </form>
     </Layout>
 }
 
+// GET /contato mostra o formulário
+pub fn page(req: Request): Response {
+    return formulario(req, "", "", "", "")
+}
+
 // POST /contato recebe o formulário
 pub fn post(req: Request): Response {
+    if !csrf_ok(req) {
+        return formulario(req, "", "", "", "O formulário expirou. Tente de novo.")
+    }
     let nome = field(req, "nome")
-    return <Layout titulo="Obrigado">
-        <h1>Valeu, {nome}!</h1>
-        <p>Recebemos sua mensagem.</p>
-        <a href="/">Voltar pro início</a>
+    let email = field(req, "email")
+    let mensagem = field(req, "mensagem")
+    let erro = first_error([
+        required(nome, "Informe seu nome."),
+        required(email, "Informe seu e-mail."),
+        email_error(email, "Esse e-mail não parece válido."),
+        min_length(mensagem, 3, "Escreva uma mensagem um pouco maior."),
+    ])
+    if erro != "" {
+        return formulario(req, nome, email, mensagem, erro)
+    }
+    return <Layout titulo="Obrigado" atual="/contato">
+        <Alert variant="success" title="Mensagem enviada">
+            Valeu, {nome}! Recebemos sua mensagem e respondemos em {email}.
+        </Alert>
+        <p class="mt-6"><a href="/" class="text-lilac hover:underline">Voltar pro início</a></p>
     </Layout>
 }

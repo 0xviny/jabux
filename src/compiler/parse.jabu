@@ -13,7 +13,8 @@
 
 import "ast": Token, TokenizeResult, Node, Attr, CompileError, Read
 import "text": classify, is_ident_start, is_ident_part, is_name_part, is_space
-import "text": is_component, is_void_element, is_script_or_style
+import "text": is_component, is_void_element, is_script_or_style, html_attribute_name
+import "text": is_event_attribute
 import "text": join_range
 
 fn err(message: str, position: int): CompileError {
@@ -208,10 +209,20 @@ pub fn tokenize(chars: [str], start: int): TokenizeResult ! CompileError {
                         j = j + 1
                     }
                     let aname = aname_parts.join("")
-                    if seen.has(aname) {
+                    if !is_component(name) and is_event_attribute(aname) {
+                        return error(err(
+                            "atributo '" + aname + "' não é permitido: o JabuX não gera JavaScript; use hx-* (ex.: hx-post=\"/rota\" hx-target=\"#alvo\") ou um formulário com action e method",
+                            attr_pos
+                        ))
+                    }
+                    var seen_name = aname
+                    if !is_component(name) {
+                        seen_name = html_attribute_name(aname)
+                    }
+                    if seen.has(seen_name) {
                         return error(err("atributo '" + aname + "' repetido", attr_pos))
                     }
-                    seen.add(aname)
+                    seen.add(seen_name)
                     while j < total and is_space(chars[j]) {
                         j = j + 1
                     }
@@ -484,6 +495,52 @@ fn parse_for(payload: str, position: int): ForSpec ! CompileError {
     return ForSpec { names: p.slice(0, names_end), iterable: iterable }
 }
 
+// `{if let nome = expressao}` abre um opcional e vira `if let` da Jabu;
+// a forma errada (`{if let}`, `{if let x}`) é erro aqui, não no código
+// gerado. Condição comum passa direto.
+fn validate_if_condition(condition: str, position: int): bool ! CompileError {
+    let c = condition.trim()
+    if !c.starts_with("let") {
+        return true
+    }
+    let chars = c.chars()
+    if chars.length > 3 and is_ident_part(chars[3]) {
+        return true
+    }
+    var j = 3
+    var ok = j < chars.length and is_space(chars[j])
+    if ok {
+        while j < chars.length and is_space(chars[j]) {
+            j = j + 1
+        }
+        ok = j < chars.length and is_ident_start(chars[j])
+    }
+    if ok {
+        j = j + 1
+        while j < chars.length and is_ident_part(chars[j]) {
+            j = j + 1
+        }
+        while j < chars.length and is_space(chars[j]) {
+            j = j + 1
+        }
+        ok = j < chars.length and chars[j] == "="
+        if ok and j + 1 < chars.length and chars[j + 1] == "=" {
+            ok = false
+        }
+    }
+    if ok {
+        j = j + 1
+        while j < chars.length and is_space(chars[j]) {
+            j = j + 1
+        }
+        ok = j < chars.length
+    }
+    if !ok {
+        return error(err("use `\{if let nome = expressao\}` para abrir um opcional", position))
+    }
+    return true
+}
+
 // Consome os tokens da região com uma pilha e devolve o nó raiz.
 pub fn parse_tokens(tokens: [Token]): Node ! CompileError {
     var stack: [Frame] = []
@@ -502,9 +559,12 @@ pub fn parse_tokens(tokens: [Token]): Node ! CompileError {
             pending = Node { kind: "raw", value: tok.text, position: tok.position }
         } else if tok.kind == "brace" {
             let kind = tok.info
-            if kind == "expr" {
+            if kind == "comment" {
+                // comentário JSX {/* ... */}: some do HTML
+            } else if kind == "expr" {
                 pending = Node { kind: "expr", value: tok.text, position: tok.position }
             } else if kind == "if" {
+                validate_if_condition(tok.text, tok.position)?
                 stack.add(Frame { fkind: "if", position: tok.position, condition: tok.text })
             } else if kind == "for" {
                 let spec = parse_for(tok.text, tok.position)?
@@ -541,6 +601,7 @@ pub fn parse_tokens(tokens: [Token]): Node ! CompileError {
                 if stack[topk].in_else {
                     return error(err("\{else if\} não fecha este bloco", tok.position))
                 }
+                validate_if_condition(tok.text, tok.position)?
                 stack[topk].waiting_else = true
                 stack.add(Frame { fkind: "if", position: tok.position, condition: tok.text })
             } else if kind == "/if" {

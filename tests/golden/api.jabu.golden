@@ -1,0 +1,35 @@
+// Rotas de API JSON: arquivos em pages/api/ exportam get/post/put/patch/
+// delete (sem `page`) e respondem JSON.
+//
+//   // pages/api/tarefas.tsx
+//   import jabu/http: Request, Response
+//   import "jabux/api": json_ok, json_error
+//
+//   pub fn get(req: Request): Response {
+//       return json_ok("\{\"tarefas\": []\}")
+//   }
+//
+// Para montar/ler JSON de verdade, use jabu/json (json.object, json.set,
+// json.encode, json.parse). Aqui só o atalho da resposta.
+
+import jabu/http
+import jabu/json
+
+pub fn json_response(status: int, corpo: str): http.Response {
+    return http.json(status, corpo)
+}
+
+pub fn json_ok(corpo: str): http.Response {
+    return http.json(200, corpo)
+}
+
+pub fn json_created(corpo: str): http.Response {
+    return http.json(201, corpo)
+}
+
+// `{"erro": "mensagem"}` com o status dado.
+pub fn json_error(status: int, mensagem: str): http.Response {
+    var corpo = json.object()
+    corpo = json.set(corpo, "erro", json.str(mensagem))
+    return http.json(status, json.encode(corpo))
+}

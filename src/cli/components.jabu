@@ -162,7 +162,7 @@ fn scan_components(
                 )?
                 prepared = nested
             }
-        } else if filename.ends_with(".jabu") or filename.ends_with(".jabux") {
+        } else if filename.ends_with(".jabu") or filename.ends_with(".jabux") or filename.ends_with(".tsx") {
             let before = prepared.source.length
             let next = add_component_import(
                 prepared.source,

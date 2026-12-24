@@ -1,7 +1,41 @@
+// Configuração do projeto JabuX: o `jabux.config.jabu` da raiz do seu
+// site devolve um destes. Todo campo tem padrão, então só escreva o que
+// quiser mudar. Os valores são textos ("on"/"off" etc.) porque o build
+// lê o arquivo como texto, sem executar o seu código.
+
 pub struct Config {
     pages: str = "pages"
     components: str = "components"
     public: str = "public"
+    // "on"/"off": bundle de CSS co-localizado em public/jabux.css
+    css: str = "on"
+    // "on"/"off": utilidades estilo Tailwind geradas no build
+    tailwind: str = "on"
+    // cores customizadas: "brand:#7a3ce0,accent:#ff8a3d"
+    colors: str = ""
+    // De onde vem o HTMX no <Head>: "cdn" (unpkg, o padrão), "local"
+    // (serve /htmx.js da sua pasta public/ — baixe o arquivo e coloque lá),
+    // "off" (nenhum script) ou um caminho/URL seu, começando com "/" ou
+    // "https://" (ex.: "/vendor/htmx.min.js").
+    htmx: str = "cdn"
+    // "on"/"off": cabeçalhos de segurança em toda resposta (nosniff,
+    // Referrer-Policy, X-Frame-Options, Permissions-Policy).
+    seguranca: str = "on"
+    // "on"/"off": uma linha de log por pedido (método, caminho e IP).
+    // Padrão "off" porque o servidor da Jabu já imprime "GET / 200";
+    // ligue se quiser o IP de quem pediu junto.
+    registro: str = "off"
+    // Limite de pedidos por IP: "off" ou "pedidos/segundos",
+    // ex.: "120/60" deixa cada IP fazer 120 pedidos por minuto.
+    limite: str = "off"
+    // CORS: "off", "*" (qualquer site) ou a lista de origens separadas
+    // por vírgula, ex.: "https://meusite.com,https://app.meusite.com".
+    cors: str = "off"
+    // "on"/"off": variantes menores das imagens de public/ geradas no
+    // build em public/_jabux/img/ (para o <Image> de jabux/image).
+    imagens: str = "on"
+    // Larguras das variantes, em pixels: "320,640,960,1280".
+    larguras: str = "320,640,960,1280"
 }
 
 pub fn defaults(): Config {

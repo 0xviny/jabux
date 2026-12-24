@@ -5,6 +5,16 @@ pub struct ProjectConfig {
     pages: str = "pages"
     components: str = "components"
     public: str = "public"
+    css: str = "on"
+    tailwind: str = "on"
+    colors: str = ""
+    htmx: str = "cdn"
+    seguranca: str = "on"
+    registro: str = "off"
+    limite: str = "off"
+    cors: str = "off"
+    imagens: str = "on"
+    larguras: str = "320,640,960,1280"
 }
 
 fn field_value(source: str, field: str, fallback: str): str ! str {
@@ -63,6 +73,83 @@ fn valid_path(path: str): bool {
     return true
 }
 
+fn eh_on_off(valor: str): bool {
+    return valor == "on" or valor == "off"
+}
+
+// Um inteiro positivo escrito só com dígitos ("120"), ou -1 se não for.
+fn inteiro_positivo(texto: str): int {
+    let limpo = texto.trim()
+    if limpo == "" {
+        return -1
+    }
+    for letra in limpo.chars() {
+        if !"0123456789".has(letra) {
+            return -1
+        }
+    }
+    let valor = limpo.to_int() catch -1
+    if valor <= 0 {
+        return -1
+    }
+    return valor
+}
+
+// "120/60" vira [120, 60] (pedidos, segundos); "off" ou inválido, [].
+pub fn limite_valores(config: ProjectConfig): [int] {
+    let partes = config.limite.split("/")
+    if partes.length != 2 {
+        return []
+    }
+    let pedidos = inteiro_positivo(partes[0])
+    let segundos = inteiro_positivo(partes[1])
+    if pedidos < 0 or segundos < 0 {
+        return []
+    }
+    return [pedidos, segundos]
+}
+
+// As origens do CORS como lista; "off" vira [] e "*" vira ["*"].
+pub fn cors_origens(config: ProjectConfig): [str] {
+    if config.cors == "off" {
+        return []
+    }
+    var origens: [str] = []
+    for parte in config.cors.split(",") {
+        let origem = parte.trim()
+        if origem != "" {
+            origens.add(origem)
+        }
+    }
+    return origens
+}
+
+// As larguras das variantes de imagem, na ordem escrita, sem repetir.
+pub fn larguras_valores(config: ProjectConfig): [int] {
+    var larguras: [int] = []
+    for parte in config.larguras.split(",") {
+        let largura = inteiro_positivo(parte)
+        if largura > 0 and !larguras.has(largura) {
+            larguras.add(largura)
+        }
+    }
+    return larguras
+}
+
+fn origem_cors_valida(origem: str): bool {
+    if origem == "*" {
+        return true
+    }
+    if origem.starts_with("https://") and origem.length > "https://".length {
+        return !origem.has(" ") and !origem.has("\"")
+    }
+    // http só pra desenvolver na própria máquina
+    if origem == "http://localhost" or origem.starts_with("http://localhost:") {
+        return !origem.has(" ") and !origem.has("\"")
+    }
+    return false
+}
+
 pub fn load(root: str): ProjectConfig ! str {
     var config_path = root + "/jabux.config.jabu"
     if root == "." {
@@ -77,8 +164,62 @@ pub fn load(root: str): ProjectConfig ! str {
     let pages = field_value(source, "pages", "pages")?
     let components = field_value(source, "components", "components")?
     let public = field_value(source, "public", "public")?
+    let css = field_value(source, "css", "on")?
+    let tailwind = field_value(source, "tailwind", "on")?
+    let colors = field_value(source, "colors", "")?
+    let htmx = field_value(source, "htmx", "cdn")?
+    let seguranca = field_value(source, "seguranca", "on")?
+    let registro = field_value(source, "registro", "off")?
+    let limite = field_value(source, "limite", "off")?
+    let cors = field_value(source, "cors", "off")?
+    let imagens = field_value(source, "imagens", "on")?
+    let larguras = field_value(source, "larguras", "320,640,960,1280")?
     if !valid_path(pages) or !valid_path(components) or !valid_path(public) {
         return error("jabux.config.jabu: caminhos devem ser relativos e não podem sair do projeto")
     }
-    return ProjectConfig { pages: pages, components: components, public: public }
+    if !eh_on_off(css) or !eh_on_off(tailwind) or !eh_on_off(seguranca) or !eh_on_off(registro) or !eh_on_off(imagens) {
+        return error("jabux.config.jabu: 'css', 'tailwind', 'seguranca', 'registro' e 'imagens' precisam ser \"on\" ou \"off\"")
+    }
+    if htmx != "cdn" and htmx != "local" and htmx != "off" and !htmx.starts_with("/") and !htmx.starts_with("https://") {
+        return error("jabux.config.jabu: 'htmx' precisa ser \"cdn\", \"local\", \"off\" ou um caminho/URL começando com / ou https:// (veio \"{htmx}\")")
+    }
+    if htmx.has("\"") or htmx.has(" ") {
+        return error("jabux.config.jabu: 'htmx' não pode ter aspas nem espaços (veio \"{htmx}\")")
+    }
+    var config = ProjectConfig {
+        pages: pages,
+        components: components,
+        public: public,
+        css: css,
+        tailwind: tailwind,
+        colors: colors,
+        htmx: htmx,
+        seguranca: seguranca,
+        registro: registro,
+        limite: limite,
+        cors: cors,
+        imagens: imagens,
+        larguras: larguras,
+    }
+    if limite != "off" and limite_valores(config).length == 0 {
+        return error("jabux.config.jabu: 'limite' precisa ser \"off\" ou \"pedidos/segundos\" com números positivos, ex.: \"120/60\" (veio \"{limite}\")")
+    }
+    if cors != "off" {
+        let origens = cors_origens(config)
+        if origens.length == 0 {
+            return error("jabux.config.jabu: 'cors' precisa ser \"off\", \"*\" ou origens separadas por vírgula, ex.: \"https://meusite.com\"")
+        }
+        for origem in origens {
+            if !origem_cors_valida(origem) {
+                return error("jabux.config.jabu: origem de 'cors' inválida: \"{origem}\" (use https://..., http://localhost ou \"*\")")
+            }
+        }
+        if origens.has("*") and origens.length > 1 {
+            return error("jabux.config.jabu: 'cors' com \"*\" não mistura com outras origens")
+        }
+    }
+    if larguras_valores(config).length == 0 {
+        return error("jabux.config.jabu: 'larguras' precisa ser larguras positivas separadas por vírgula, ex.: \"320,640,960,1280\" (veio \"{larguras}\")")
+    }
+    return config
 }

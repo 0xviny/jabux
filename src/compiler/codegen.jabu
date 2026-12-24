@@ -10,8 +10,10 @@
 import "ast": Node, Attr, CompileError
 import "text": escape_text, escape_attribute, jabu_string, flatten
 import "text": is_component, has_content, is_void_element, is_url_attribute
+import "text": html_attribute_name, is_boolean_attribute
 import "text": join_parts, html_unescape
-import "sig": raw_inner, inside_children_component
+import "sig": raw_inner, enclosing_param_kind
+import "text": is_ident_part
 
 // Estado do gerador: assinaturas conhecidas (local + importadas), como
 // chamar os helpers de escape e o contador de acumuladores.
@@ -21,6 +23,8 @@ pub struct Gen {
     safe_url: str = "safe_url"
     escape_used: bool = false
     safe_url_used: bool = false
+    html_wrap: str = "html_confiavel"
+    html_wrap_used: bool = false
     builders: int = 0
     source: str = ""
     local_functions: {str: [str]} = {}
@@ -69,6 +73,37 @@ fn pad_of(level: int): str {
     return pad
 }
 
+// Parâmetro viaja como "nome" + "?" (opcional) + "#Html" + "=padrão"
+// (ver sig.jabu).
+fn param_name(entry: str): str {
+    let chars = entry.chars()
+    var k = 0
+    while k < chars.length and is_ident_part(chars[k]) {
+        k = k + 1
+    }
+    return entry.slice(0, k)
+}
+
+fn param_default(entry: str): str {
+    let posicao = entry.index_of("=") ?? -1
+    if posicao < 0 {
+        return ""
+    }
+    return entry.slice(posicao + 1, entry.length)
+}
+
+// Tipo opcional (`nome: str?`): prop omitida vira `none`.
+fn param_optional(entry: str): bool {
+    let posicao = entry.index_of("=") ?? entry.length
+    return entry.slice(0, posicao).has("?")
+}
+
+// Tipo `Html`: filhos/prop são embrulhados e nunca re-escapados.
+fn param_is_html(entry: str): bool {
+    let posicao = entry.index_of("=") ?? entry.length
+    return entry.slice(0, posicao).has("#Html")
+}
+
 fn contains(names: [str], name: str): bool {
     for n in names {
         if n == name {
@@ -98,14 +133,21 @@ fn find_attr(node: Node, name: str): Attr? {
 
 // -- expressões -------------------------------------------------------------
 
-// Valor de `{...}` como conteúdo de texto: `children` cru quando o
-// componente atual tem esse parâmetro, `raw(...)` cru, e o resto
-// escapado na hora.
+// Valor de `{...}` como conteúdo de texto: parâmetro `Html` cru via
+// `.valor`, `children: str` cru quando o componente atual tem esse
+// parâmetro, `raw(...)` cru, e o resto escapado na hora.
 fn expression_value(value: str, position: int, gen: Gen): Rendered {
-    if value == "children" and inside_children_component(gen.source.chars(), position, gen.local_functions) {
+    let kind = enclosing_param_kind(gen.source.chars(), position, gen.local_functions, value)
+    if kind == "html" {
+        return Rendered { text: value + ".valor", gen: gen }
+    }
+    if kind == "children" {
         return Rendered { text: "children", gen: gen }
     }
     if let inner = raw_inner(value) {
+        if enclosing_param_kind(gen.source.chars(), position, gen.local_functions, inner) == "html" {
+            return Rendered { text: inner + ".valor", gen: gen }
+        }
         return Rendered { text: inner, gen: gen }
     }
     var g = gen
@@ -128,12 +170,28 @@ fn element_attribute(attribute: Attr, gen: Gen): Rendered {
     return Rendered { text: g.escape + "(" + value + ")", gen: g }
 }
 
-// Prop de componente: expressão direta, ou texto fixo já desentescapado.
+// Prop de componente: expressão direta, texto fixo já desentescapado ou
+// prop booleana curta (`<Button disabled />` vira true).
 fn attribute_value(attribute: Attr): str {
+    if !attribute.has_value {
+        return "true"
+    }
     if attribute.is_expr {
         return flatten(attribute.value)
     }
     return jabu_string(html_unescape(attribute.value))
+}
+
+// `disabled={expr}` estilo React: o atributo só entra se for verdade.
+// "" quando não é atributo booleano com expressão.
+fn boolean_attribute(attribute: Attr): str {
+    if !attribute.is_expr or !is_boolean_attribute(attribute.name) {
+        return ""
+    }
+    if let inner = raw_inner(attribute.value) {
+        return ""
+    }
+    return "(if " + flatten(attribute.value) + " \{ \" " + html_attribute_name(attribute.name) + "\" \} else \{ \"\" \})"
 }
 
 // Modo expressão: o template vira uma expressão Jabu.
@@ -175,13 +233,20 @@ fn element_expression(node: Node, gen: Gen): Rendered ! CompileError {
     var parts: [str] = [jabu_string("<" + node.name)]
     var g = gen
     for attribute in node.attributes {
-        if !attribute.has_value {
-            parts.add(jabu_string(" " + attribute.name))
+        if attribute.name == "key" {
+            continue
+        }
+        let attr_name = html_attribute_name(attribute.name)
+        let boolean = boolean_attribute(attribute)
+        if boolean != "" {
+            parts.add(boolean)
+        } else if !attribute.has_value {
+            parts.add(jabu_string(" " + attr_name))
         } else if !attribute.is_expr {
             let safe = escape_attribute(attribute.value)
-            parts.add(jabu_string(" " + attribute.name + "=\"" + safe + "\""))
+            parts.add(jabu_string(" " + attr_name + "=\"" + safe + "\""))
         } else {
-            parts.add(jabu_string(" " + attribute.name + "=\""))
+            parts.add(jabu_string(" " + attr_name + "=\""))
             let r = element_attribute(attribute, g)
             parts.add(r.text)
             g = r.gen
@@ -211,6 +276,26 @@ fn component_expression(node: Node, gen: Gen): Rendered ! CompileError {
     return Rendered { text: out.text, gen: out.gen }
 }
 
+// Valor de prop `Html`: expressão passa direto (já é Html, nunca
+// re-escapa); texto literal é escapado e embrulhado em `html_confiavel`.
+fn html_attribute_value(attribute: Attr, gen: Gen, component: str, name: str): Rendered ! CompileError {
+    if !attribute.has_value {
+        return error(err(
+            "<{component}>: a prop '{name}' do tipo Html precisa de valor (use {name}=\{...\} ou {name}=\"...\")",
+            attribute.position
+        ))
+    }
+    if attribute.is_expr {
+        return Rendered { text: flatten(attribute.value), gen: gen }
+    }
+    var g = gen
+    g.html_wrap_used = true
+    return Rendered {
+        text: g.html_wrap + "(" + jabu_string(escape_text(attribute.value)) + ")",
+        gen: g,
+    }
+}
+
 // Monta a chamada `Nome(prop=..., ...)` de um componente, validando as
 // props. Em modo frase, os filhos viram um acumulador aninhado e suas
 // linhas voltam em `lines` (antes do `.add`).
@@ -223,19 +308,19 @@ fn component_call(node: Node, gen: Gen, statement: bool, pad: str, level: int): 
     }
     let parameters = gen.functions.get(node.name) ?? []
 
-    for attribute in node.attributes {
-        if !attribute.has_value {
-            return error(err("a prop '{attribute.name}' de <{node.name}> precisa de valor", attribute.position))
-        }
+    var parameter_names: [str] = []
+    for entry in parameters {
+        parameter_names.add(param_name(entry))
     }
     for attribute in node.attributes {
-        if !contains(parameters, attribute.name) {
+        if attribute.name != "key" and !contains(parameter_names, attribute.name) {
             return error(err("<{node.name}> não tem a prop '{attribute.name}'", attribute.position))
         }
     }
     var missing: [str] = []
-    for name in parameters {
-        if name != "children" and !has_attr(node, name) {
+    for entry in parameters {
+        let name = param_name(entry)
+        if name != "children" and !has_attr(node, name) and param_default(entry) == "" and !param_optional(entry) {
             missing.add(name)
         }
     }
@@ -244,10 +329,10 @@ fn component_call(node: Node, gen: Gen, statement: bool, pad: str, level: int): 
         return error(err("<{node.name}> está sem a prop: {missing_text}", node.position))
     }
 
-    let has_children_param = contains(parameters, "children")
+    let has_children_param = contains(parameter_names, "children")
     let content = has_content(node.children)
     if content and !has_children_param {
-        return error(err("<{node.name}> não aceita filhos (adicione o parâmetro `children: str` em `fn {node.name}`)", node.position))
+        return error(err("<{node.name}> não aceita filhos (adicione o parâmetro `children: str` ou `children: Html` em `fn {node.name}`)", node.position))
     }
     if content and has_attr(node, "children") {
         let children_attr = find_attr(node, "children") ?? Attr { name: "children" }
@@ -257,17 +342,29 @@ fn component_call(node: Node, gen: Gen, statement: bool, pad: str, level: int): 
     var arguments: [str] = []
     var extra: [str] = []
     var g = gen
-    for name in parameters {
+    for entry in parameters {
+        let name = param_name(entry)
+        let is_html = param_is_html(entry)
         if name == "children" {
             if let attribute = find_attr(node, "children") {
-                if attribute.is_expr {
+                if is_html {
+                    let r = html_attribute_value(attribute, g, node.name, name)?
+                    g = r.gen
+                    arguments.add(r.text)
+                } else if attribute.is_expr {
                     let r = expression_value(attribute.value, attribute.position, g)
                     g = r.gen
                     arguments.add(r.text)
+                } else if !attribute.has_value {
+                    return error(err(
+                        "<{node.name}>: a prop '{name}' precisa de valor (use {name}=\{...\} ou {name}=\"...\")",
+                        attribute.position
+                    ))
                 } else {
                     arguments.add(jabu_string(escape_text(attribute.value)))
                 }
             } else if content {
+                var rendered = ""
                 if statement {
                     let b = new_builder(g)
                     g = b.gen
@@ -280,7 +377,7 @@ fn component_call(node: Node, gen: Gen, statement: bool, pad: str, level: int): 
                         }
                         g = r.gen
                     }
-                    arguments.add(nested + ".join(\"\")")
+                    rendered = nested + ".join(\"\")"
                 } else {
                     var parts: [str] = []
                     for child in node.children {
@@ -288,14 +385,40 @@ fn component_call(node: Node, gen: Gen, statement: bool, pad: str, level: int): 
                         parts.add(r.text)
                         g = r.gen
                     }
-                    arguments.add(join_parts(parts))
+                    rendered = join_parts(parts)
                 }
+                if is_html {
+                    g.html_wrap_used = true
+                    rendered = g.html_wrap + "(" + rendered + ")"
+                }
+                arguments.add(rendered)
+            } else if param_default(entry) != "" {
+                arguments.add(flatten(param_default(entry)))
+            } else if param_optional(entry) {
+                arguments.add("none")
+            } else if is_html {
+                g.html_wrap_used = true
+                arguments.add(g.html_wrap + "(\"\")")
             } else {
                 arguments.add("\"\"")
             }
-        } else {
+        } else if has_attr(node, name) {
             let attribute = find_attr(node, name) ?? Attr { name: name }
-            arguments.add(attribute_value(attribute))
+            if is_html {
+                let r = html_attribute_value(attribute, g, node.name, name)?
+                g = r.gen
+                arguments.add(r.text)
+            } else {
+                arguments.add(attribute_value(attribute))
+            }
+        } else if param_default(entry) != "" {
+            // prop omitida com valor padrão na assinatura
+            arguments.add(flatten(param_default(entry)))
+        } else if param_optional(entry) {
+            // prop opcional omitida (`nome: str?`): passa `none`
+            arguments.add("none")
+        } else {
+            arguments.add("\"\"")
         }
     }
     let call = node.name + "(" + arguments.join(", ") + ")"
@@ -426,13 +549,24 @@ fn element_statements(node: Node, gen: Gen, builder: str, level: int): Stmts ! C
     var lines: [str] = []
     var g = gen
     for attribute in node.attributes {
-        if !attribute.has_value {
-            pending = pending + " " + attribute.name
+        if attribute.name == "key" {
+            continue
+        }
+        let attr_name = html_attribute_name(attribute.name)
+        let boolean = boolean_attribute(attribute)
+        if boolean != "" {
+            if pending != "" {
+                lines.add(pad + builder + ".add(" + jabu_string(pending) + ")")
+                pending = ""
+            }
+            lines.add(pad + builder + ".add(" + boolean + ")")
+        } else if !attribute.has_value {
+            pending = pending + " " + attr_name
         } else if !attribute.is_expr {
             let safe = escape_attribute(attribute.value)
-            pending = pending + " " + attribute.name + "=\"" + safe + "\""
+            pending = pending + " " + attr_name + "=\"" + safe + "\""
         } else {
-            pending = pending + " " + attribute.name + "=\""
+            pending = pending + " " + attr_name + "=\""
             lines.add(pad + builder + ".add(" + jabu_string(pending) + ")")
             pending = ""
             let r = element_attribute(attribute, g)

@@ -1,13 +1,13 @@
 {
   "name": "jabux",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "main": "jabux.jabu",
   "icon": "assets/icon.png",
   "templates": {
     "site": "./templates/site/"
   },
   "scripts": {
-    "test": "python3 tests/test_jabux.py"
+    "testar": "jabu fmt --check && jabu test tests/modulos_test.jabu && python -m unittest discover -s tests && jabu check bin/jabux.jabu && jabu run bin/jabux.jabu build . && jabu check build/examples/index.jabu && jabu check build/examples/counter.jabu"
   },
   "dependencies": {}
 }

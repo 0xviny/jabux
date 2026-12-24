@@ -1,0 +1,126 @@
+// Estado no servidor, sem fingir que é hook de cliente.
+//
+// A Jabu não roda no navegador, então "estado" aqui é o que o servidor
+// guarda entre requisições: um cookie assinado (HMAC) ou a query string,
+// combinado com HTMX para trocar só o pedaço que muda. É o equivalente
+// honesto do useState para SSR: o valor viaja na requisição, não numa
+// memória de cliente.
+//
+// O segredo vem da variável JABUX_SECRET. Sem ela, usa um segredo de
+// desenvolvimento conhecido: defina JABUX_SECRET em produção, senão
+// qualquer pessoa pode forjar o cookie. Assinado não é criptografado:
+// o valor fica legível no cookie, só não dá para adulterar.
+// A Jabu permite um Set-Cookie por resposta.
+
+import jabu/http
+import jabu/crypto
+import jabu/env
+import jabu/time
+import forms: cookie, set_cookie, clear_cookie
+
+fn secret(): str {
+    return env.get("JABUX_SECRET") ?? "jabux-dev-secret"
+}
+
+fn sign(value: str): str {
+    return value + "." + crypto.hmac_sha256(secret(), value)
+}
+
+fn verify(signed: str): str? {
+    var corte = -1
+    var i = 0
+    for c in signed.chars() {
+        if c == "." {
+            corte = i
+        }
+        i = i + 1
+    }
+    if corte <= 0 {
+        return none
+    }
+    let value = signed.slice(0, corte)
+    let signature = signed.slice(corte + 1, signed.length)
+    if crypto.equal(signature, crypto.hmac_sha256(secret(), value)) {
+        return value
+    }
+    return none
+}
+
+// Lê um estado de texto do cookie assinado, ou o padrão.
+pub fn state_str(req: http.Request, name: str, padrao: str = ""): str {
+    let signed = cookie(req, name)
+    if signed == "" {
+        return padrao
+    }
+    return verify(signed) ?? padrao
+}
+
+// Lê um estado numérico do cookie assinado, ou o padrão.
+pub fn state_int(req: http.Request, name: str, padrao: int = 0): int {
+    let texto = state_str(req, name, "")
+    if texto == "" {
+        return padrao
+    }
+    return texto.to_int() catch padrao
+}
+
+// Grava o estado na resposta (cookie assinado, HttpOnly, SameSite=Lax).
+pub fn set_state(response: http.Response, name: str, value: str): http.Response {
+    return set_cookie(response, name, sign(value))
+}
+
+pub fn set_state_int(response: http.Response, name: str, value: int): http.Response {
+    return set_state(response, name, "{value}")
+}
+
+// Estado na URL (bom para contador/HTMX e links compartilháveis).
+pub fn query_str(req: http.Request, name: str, padrao: str = ""): str {
+    return req.query.get(name) ?? padrao
+}
+
+pub fn query_int(req: http.Request, name: str, padrao: int = 0): int {
+    let texto = req.query.get(name) ?? ""
+    if texto == "" {
+        return padrao
+    }
+    return texto.to_int() catch padrao
+}
+
+// -- Sessão -------------------------------------------------------------------
+//
+// Sessão sobre o estado assinado: um id aleatório (crypto.uuid) com prazo de
+// validade, assinado com HMAC. O servidor não guarda nada: o id é a chave
+// para você guardar os dados onde quiser (arquivo, banco, mapa em memória).
+// Assinado não é criptografado, e trocar o JABUX_SECRET invalida as sessões
+// antigas (rotação de segredo = logout geral, de propósito).
+
+const SESSION_COOKIE = "jabux_sessao"
+
+// O id da sessão válida da requisição, ou "" se não houver/expirou/adulterou.
+pub fn session_id(req: http.Request): str {
+    let valor = state_str(req, SESSION_COOKIE, "")
+    let partes = valor.split("|")
+    if partes.length != 2 {
+        return ""
+    }
+    let expira = partes[1].to_int() catch 0
+    if expira <= time.now() {
+        return ""
+    }
+    return partes[0]
+}
+
+// Garante uma sessão na resposta: mantém a válida, cria uma nova se precisar.
+// `horas` é o prazo de validade (padrão: 7 dias).
+pub fn start_session(req: http.Request, response: http.Response, horas: int = 168): http.Response {
+    if session_id(req) != "" {
+        return response
+    }
+    let expira = time.now() + horas * 3600000
+    return set_state(response, SESSION_COOKIE, "{crypto.uuid()}|{expira}")
+}
+
+// Encerra a sessão (apaga o cookie).
+pub fn end_session(response: http.Response): http.Response {
+    return clear_cookie(response, SESSION_COOKIE)
+}

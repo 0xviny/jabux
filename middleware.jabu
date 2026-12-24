@@ -1,0 +1,77 @@
+// Middleware do JabuX para rotas manuais (sem pages/): as mesmas peças
+// que o build coloca sozinho no main gerado quando você usa páginas por
+// arquivo, controladas pelo jabux.config.jabu (seguranca, registro,
+// limite, cors).
+//
+// Uso numa entrada manual:
+//
+//   import "jabux/middleware": seguranca, registro
+//
+//   fn main() {
+//       let rotas = [
+//           http.before(registro()),
+//           http.limit(120, 60),
+//           http.allow_from(["https://meusite.com"]),
+//           http.after(seguranca()),
+//           http.get("/", pagina),
+//       ]
+//       http.serve(8080, rotas) catch e { print(e) }
+//   }
+//
+// A ordem da lista é a ordem em que rodam: o registro primeiro (pra
+// enxergar todo pedido, até o barrado), o limite e o CORS no meio, e a
+// segurança por último (pra carimbar os cabeçalhos também nas respostas
+// de erro do limite/CORS).
+
+import jabu/http
+
+// Os cabeçalhos de segurança, como pares [nome, valor]. Função pura:
+// dá pra conferir a lista sem subir servidor.
+pub fn headers_seguranca(modo: "padrao" | "sem-frame" = "padrao"): [[str]] {
+    var headers: [[str]] = [
+        ["X-Content-Type-Options", "nosniff"],
+        ["Referrer-Policy", "strict-origin-when-cross-origin"],
+        // sem câmera, microfone nem localização por padrão; o resto livre
+        ["Permissions-Policy", "camera=(), microphone=(), geolocation=()"],
+    ]
+    match modo {
+        // "sem-frame" é pra página feita pra ser embutida em outro site
+        // (um widget, por exemplo): sem o X-Frame-Options ela abre em iframe.
+        "padrao" => { headers.add(["X-Frame-Options", "DENY"]) }
+        "sem-frame" => {}
+    }
+    return headers
+}
+
+// A mesma resposta, com os cabeçalhos de segurança carimbados.
+pub fn aplicar_seguranca(resposta: http.Response, modo: "padrao" | "sem-frame" = "padrao"): http.Response {
+    var resultado = resposta
+    for header in headers_seguranca(modo) {
+        resultado = http.with_header(resultado, header[0], header[1])
+    }
+    return resultado
+}
+
+// O closure do http.after: `http.after(seguranca())`.
+pub fn seguranca(modo: "padrao" | "sem-frame" = "padrao"): fn(http.Request, http.Response): http.Response {
+    return fn(req: http.Request, res: http.Response): http.Response {
+        return aplicar_seguranca(res, modo)
+    }
+}
+
+// A linha de log de um pedido: "GET /sobre 203.0.113.7".
+// O IP é o de verdade atrás de proxy (Cloudflare, Discloud, nginx);
+// sem proxy na frente, quem pede pode forjar esses cabeçalhos, então
+// trate a linha como registro, não como prova de quem foi.
+pub fn linha_registro(req: http.Request): str {
+    return "{req.method} {req.path} {http.real_ip(req)}"
+}
+
+// O closure do http.before: `http.before(registro())` imprime uma linha
+// por pedido e deixa seguir. Com prefixo: `registro("[site] ")`.
+pub fn registro(prefixo: str = ""): fn(http.Request): http.Response? {
+    return fn(req: http.Request): http.Response? {
+        print(prefixo + linha_registro(req))
+        return none
+    }
+}

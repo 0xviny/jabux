@@ -122,12 +122,14 @@ pub fn compile_source(source: str, source_path: str, module_path: str): str ! Co
 
     let plan = plan_escape(source, module_path, "escape_html")
     let url_plan = plan_escape(source, module_path, "safe_url")
+    let html_plan = plan_escape(source, module_path, "html_confiavel")
     let response_html = plan_response_html(source)
     var response_html_used = false
     var gen = Gen {
         functions: functions,
         escape: plan.reference,
         safe_url: url_plan.reference,
+        html_wrap: html_plan.reference,
         source: source,
         local_functions: local_functions,
     }
@@ -178,6 +180,9 @@ pub fn compile_source(source: str, source_path: str, module_path: str): str ! Co
     }
     if plan.inject != "" and gen.escape_used {
         result = insert_import(result, plan.inject)
+    }
+    if html_plan.inject != "" and gen.html_wrap_used {
+        result = insert_import(result, html_plan.inject)
     }
     if response_html_used and response_html.inject != "" {
         result = insert_import(result, response_html.inject)

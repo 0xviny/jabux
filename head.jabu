@@ -1,0 +1,65 @@
+// Head e metadados por página, no espírito do <Head> do Next.
+//
+// Uso no Layout:
+//   <head>
+//       <Head title={titulo} description={descricao} />
+//   </head>
+// Gera charset, viewport, <title>, description, Open Graph, Twitter card,
+// o link do bundle de CSS (/jabux.css) e o script do HTMX.
+
+import jabux: escape_html, safe_url
+import htmx: htmx_script
+
+// Só o link do CSS gerado no build (CSS co-localizado + Tailwind).
+pub fn Styles(): str {
+    return "<link rel=\"stylesheet\" href=\"/jabux.css\">"
+}
+
+pub fn styles_link(): str {
+    return Styles()
+}
+
+// As meta tags de título/descrição/OG, sem o CSS e sem o HTMX.
+pub fn meta_tags(title: str, description: str = "", image: str = "", url: str = "", type: str = "website"): str {
+    var html = "<meta charset=\"utf-8\">"
+    html = html + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+    html = html + "<title>" + escape_html(title) + "</title>"
+    if description != "" {
+        html = html + "<meta name=\"description\" content=\"" + escape_html(description) + "\">"
+    }
+    html = html + "<meta property=\"og:title\" content=\"" + escape_html(title) + "\">"
+    html = html + "<meta property=\"og:type\" content=\"" + escape_html(type) + "\">"
+    if description != "" {
+        html = html + "<meta property=\"og:description\" content=\"" + escape_html(description) + "\">"
+    }
+    if url != "" {
+        html = html + "<meta property=\"og:url\" content=\"" + escape_html(safe_url(url)) + "\">"
+        html = html + "<link rel=\"canonical\" href=\"" + escape_html(safe_url(url)) + "\">"
+    }
+    if image != "" {
+        html = html + "<meta property=\"og:image\" content=\"" + escape_html(safe_url(image)) + "\">"
+        html = html + "<meta name=\"twitter:card\" content=\"summary_large_image\">"
+    } else {
+        html = html + "<meta name=\"twitter:card\" content=\"summary\">"
+    }
+    html = html + "<meta name=\"twitter:title\" content=\"" + escape_html(title) + "\">"
+    if description != "" {
+        html = html + "<meta name=\"twitter:description\" content=\"" + escape_html(description) + "\">"
+    }
+    return html
+}
+
+// `<Head title="Início" description="..." />` dentro do <head>.
+// Filhos extras (um <link> a mais, por exemplo) entram no fim.
+// `htmx` é a origem do script, igual ao campo do jabux.config.jabu:
+// "cdn" (padrão), "local", "off" ou um caminho/URL seu. Como a config
+// é lida no build e o Head roda na página, quem muda a config passa a
+// mesma origem aqui: `<Head title="..." htmx="local" />`.
+pub fn Head(title: str, description: str = "", image: str = "", url: str = "", type: str = "website", children: str = "", htmx: str = "cdn"): str {
+    return meta_tags(title, description, image, url, type) + Styles() + htmx_script(htmx) + children
+}
+
+// Documento completo com Head: `<Document title="Início">...</Document>`
+pub fn Document(title: str, description: str = "", lang: str = "pt-BR", children: str = "", htmx: str = "cdn"): str {
+    return "<!doctype html><html lang=\"" + escape_html(lang) + "\"><head>" + Head(title, description, htmx: htmx) + "</head><body>" + children + "</body></html>"
+}

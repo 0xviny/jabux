@@ -1,0 +1,19 @@
+name: testes
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  testar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar a Jabu
+        run: curl -fsSL https://jabu.vinipires.dev/install.sh | sh
+      - name: Instalar o Python (só para os testes de manutenção)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Rodar tudo de uma vez
+        run: jabu run testar

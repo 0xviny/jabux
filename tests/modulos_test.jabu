@@ -1,0 +1,190 @@
+// Testes nativos dos módulos públicos puros do JabuX.
+// Rode com `jabu test tests/modulos_test.jabu` na raiz do pacote
+// (o `jabu test` sem arquivo também pegaria os testes do template,
+// que só rodam dentro de um projeto criado a partir dele).
+
+import jabu/http
+import "../jabux": cx, escape_html, safe_url, class_if
+import "../forms": parse_form, required, is_email, email_error, min_length, first_error
+import "../ui": Button, Badge, Alert, Input
+import "../head": meta_tags, Head
+import "../htmx": htmx_script
+import "../image": Image, variante, srcset, sizes_padrao, eh_local_redimensionavel
+import "../middleware": headers_seguranca, aplicar_seguranca
+import "../src/cli/config": ProjectConfig, limite_valores, cors_origens, larguras_valores
+
+test "cx junta só as classes não vazias" {
+    check_equal(cx(["card", "", "  ", "ativo"]), "card ativo")
+    check_equal(cx([]), "")
+    check_equal(cx(["card", class_if(true, "grande"), class_if(false, "pequeno")]), "card grande")
+}
+
+test "escape_html escapa texto e atributo" {
+    check_equal(escape_html("<b>\"oi\" & 'tchau'</b>"), "&lt;b&gt;&quot;oi&quot; &amp; &#39;tchau&#39;&lt;/b&gt;")
+}
+
+test "safe_url barra esquema perigoso e deixa o resto" {
+    check_equal(safe_url("javascript:alert(1)"), "#")
+    check_equal(safe_url("data:text/html,oi"), "#")
+    check_equal(safe_url("/sobre"), "/sobre")
+    check_equal(safe_url("https://exemplo.com/x"), "https://exemplo.com/x")
+    check_equal(safe_url("mailto:oi@exemplo.com"), "mailto:oi@exemplo.com")
+}
+
+test "parse_form lê o corpo do formulário" {
+    let campos = parse_form("nome=Ana+Maria&email=ana%40exemplo.com&vazio=")
+    check_equal(campos.get("nome") ?? "", "Ana Maria")
+    check_equal(campos.get("email") ?? "", "ana@exemplo.com")
+    check_equal(campos.get("vazio") ?? "faltou", "")
+    check_equal(campos.get("ausente") ?? "faltou", "faltou")
+}
+
+test "validação de formulário" {
+    check_equal(required(""), "campo obrigatório")
+    check_equal(required("  "), "campo obrigatório")
+    check_equal(required("Ana"), "")
+    check(is_email("ana@exemplo.com"))
+    check(!is_email("ana@exemplo"))
+    check(!is_email("ana exemplo.com"))
+    check(!is_email("@exemplo.com"))
+    check_equal(email_error(""), "")
+    check_equal(email_error("ana@"), "e-mail inválido")
+    check_equal(email_error("ana@exemplo.com"), "")
+    check_equal(min_length("ab", 3, "curto demais"), "curto demais")
+    check_equal(min_length("abc", 3, "curto demais"), "")
+    check_equal(first_error(["", "", "primeiro", "segundo"]), "primeiro")
+    check_equal(first_error(["", ""]), "")
+}
+
+test "Button monta classes por variant e size" {
+    let padrao = Button(children: "Salvar")
+    check(padrao.has("bg-violet-600"))
+    check(padrao.has("px-4 py-2"))
+    check(padrao.has("type=\"button\""))
+    check(padrao.ends_with(">Salvar</button>"))
+    let perigo = Button(variant: "danger", size: "sm", type: "submit", disabled: true, children: "Excluir")
+    check(perigo.has("bg-red-600"))
+    check(perigo.has("px-3 py-1.5"))
+    check(perigo.has("type=\"submit\""))
+    check(perigo.has(" disabled"))
+    let fantasma = Button(variant: "ghost", size: "lg", hxGet: "/valor", hxTarget: "#valor", children: "Ir")
+    check(fantasma.has("bg-transparent"))
+    check(fantasma.has("px-6 py-3"))
+    check(fantasma.has("hx-get=\"/valor\""))
+}
+
+test "Badge, Alert e Input" {
+    check(Badge(variant: "success", children: "ativo").has("bg-emerald-100"))
+    check(Badge(children: "novo").has("bg-slate-100"))
+    let alerta = Alert(variant: "danger", title: "Ops", children: "Deu ruim.")
+    check(alerta.has("role=\"alert\""))
+    check(alerta.has("bg-red-50"))
+    check(alerta.has("Ops"))
+    let campo = Input(name: "email", label: "E-mail", type: "email", error: "e-mail inválido", required: true)
+    check(campo.has("type=\"email\""))
+    check(campo.has("border-red-500"))
+    check(campo.has("e-mail inválido"))
+    check(campo.has(" required"))
+}
+
+test "meta_tags e Head" {
+    let meta = meta_tags("Início", "Descrição da página")
+    check(meta.has("<title>Início</title>"))
+    check(meta.has("name=\"description\""))
+    check(meta.has("property=\"og:title\""))
+    check(meta.has("name=\"twitter:card\" content=\"summary\""))
+    let com_imagem = meta_tags("Início", "", "/og.png", "https://exemplo.com/")
+    check(com_imagem.has("summary_large_image"))
+    check(com_imagem.has("rel=\"canonical\""))
+    let head = Head(title: "Início")
+    check(head.has("/jabux.css"))
+    check(head.has("htmx.org@2.0.4"))
+    check(!Head(title: "Início", htmx: "off").has("<script"))
+    check(Head(title: "Início", htmx: "local").has("src=\"/htmx.js\""))
+}
+
+test "htmx_script por origem" {
+    check(htmx_script().has("https://unpkg.com/htmx.org@2.0.4"))
+    check(htmx_script("cdn").has("unpkg.com"))
+    check_equal(htmx_script("local"), "<script src=\"/htmx.js\"></script>")
+    check_equal(htmx_script("off"), "")
+    check_equal(htmx_script("/vendor/htmx.min.js"), "<script src=\"/vendor/htmx.min.js\"></script>")
+    check(htmx_script("https://cdn.exemplo.com/htmx.js").has("cdn.exemplo.com"))
+    check(htmx_script("javascript:alert(1)").has("unpkg.com"))
+}
+
+test "variante monta o caminho que o build gera" {
+    check_equal(variante("/fotos/praia.jpg", 640), "/_jabux/img/fotos/praia-640.jpg")
+    check_equal(variante("/logo.png", 320), "/_jabux/img/logo-320.png")
+    check_equal(variante("/sem-extensao", 320), "/sem-extensao")
+    check(eh_local_redimensionavel("/fotos/praia.JPG"))
+    check(!eh_local_redimensionavel("/favicon.svg"))
+    check(!eh_local_redimensionavel("https://exemplo.com/foto.jpg"))
+}
+
+test "srcset só promete variante menor que a original" {
+    check_equal(
+        srcset("/fotos/praia.jpg", [320, 640, 960, 1280], 1600),
+        "/_jabux/img/fotos/praia-320.jpg 320w, /_jabux/img/fotos/praia-640.jpg 640w, /_jabux/img/fotos/praia-960.jpg 960w, /_jabux/img/fotos/praia-1280.jpg 1280w, /fotos/praia.jpg 1600w"
+    )
+    check_equal(srcset("/fotos/praia.jpg", [320, 640, 960, 1280], 800), "/_jabux/img/fotos/praia-320.jpg 320w, /_jabux/img/fotos/praia-640.jpg 640w, /fotos/praia.jpg 800w")
+    check_equal(srcset("/fotos/praia.jpg", [320, 640], 300), "")
+    check_equal(srcset("/fotos/praia.jpg", [320, 640], 0), "")
+    check_equal(srcset("/favicon.svg", [320], 1600), "")
+    check_equal(sizes_padrao(1600), "(max-width: 1600px) 100vw, 1600px")
+    check_equal(sizes_padrao(0), "100vw")
+}
+
+test "Image monta o img completo, sem JavaScript" {
+    let foto = Image(src: "/fotos/praia.jpg", alt: "Praia ao entardecer", largura: 1600, altura: 900)
+    check(foto.has("src=\"/fotos/praia.jpg\""))
+    check(foto.has("alt=\"Praia ao entardecer\""))
+    check(foto.has("width=\"1600\""))
+    check(foto.has("height=\"900\""))
+    check(foto.has("srcset=\"/_jabux/img/fotos/praia-320.jpg 320w"))
+    check(foto.has("sizes=\"(max-width: 1600px) 100vw, 1600px\""))
+    check(foto.has("loading=\"lazy\""))
+    check(foto.has("decoding=\"async\""))
+    let hero = Image(src: "/hero.png", alt: "Capa", largura: 800, altura: 400, prioridade: true, className: "rounded-xl")
+    check(hero.has("loading=\"eager\""))
+    check(hero.has("fetchpriority=\"high\""))
+    check(hero.has("class=\"rounded-xl\""))
+    let decorativa = Image(src: "/divisor.png", alt: "", decorativa: true)
+    check(decorativa.has("alt=\"\""))
+    check(decorativa.has("role=\"presentation\""))
+    check(!decorativa.has("srcset"))
+    let vetor = Image(src: "/favicon.svg", alt: "Logo", largura: 64, altura: 64)
+    check(!vetor.has("srcset"))
+    check(vetor.has("width=\"64\""))
+}
+
+test "headers de segurança do middleware" {
+    let headers = headers_seguranca()
+    check_equal(headers.length, 4)
+    check_equal(headers[0], ["X-Content-Type-Options", "nosniff"])
+    check_equal(headers[1], ["Referrer-Policy", "strict-origin-when-cross-origin"])
+    check_equal(headers[3], ["X-Frame-Options", "DENY"])
+    let sem_frame = headers_seguranca("sem-frame")
+    check_equal(sem_frame.length, 3)
+    check_equal(sem_frame[2][0], "Permissions-Policy")
+    let resposta = aplicar_seguranca(http.text(201, "oi"))
+    check_equal(resposta.status, 201)
+}
+
+test "config nova: limite, cors e larguras" {
+    check_equal(limite_valores(ProjectConfig {}), [])
+    check_equal(limite_valores(ProjectConfig { limite: "120/60" }), [120, 60])
+    check_equal(limite_valores(ProjectConfig { limite: "120" }), [])
+    check_equal(limite_valores(ProjectConfig { limite: "0/60" }), [])
+    check_equal(limite_valores(ProjectConfig { limite: "abc/60" }), [])
+    check_equal(cors_origens(ProjectConfig {}), [])
+    check_equal(cors_origens(ProjectConfig { cors: "*" }), ["*"])
+    check_equal(cors_origens(ProjectConfig { cors: "https://a.com, https://b.com" }), ["https://a.com", "https://b.com"])
+    check_equal(larguras_valores(ProjectConfig {}), [320, 640, 960, 1280])
+    check_equal(larguras_valores(ProjectConfig { larguras: "640, 320,640" }), [640, 320])
+    let padrao = ProjectConfig {}
+    check_equal(padrao.htmx, "cdn")
+    check_equal(padrao.seguranca, "on")
+    check_equal(padrao.registro, "off")
+    check_equal(padrao.imagens, "on")
+}

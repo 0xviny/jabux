@@ -1,0 +1,19 @@
+import "jabux/config": Config
+
+pub fn config(): Config {
+    return Config {
+        pages: "pages",
+        components: "components",
+        public: "public",
+        colors: "brand:#7a3ce0,accent:#ff8a3d",
+        // Padrões seguros dos campos novos; veja o template do site
+        // (templates/site/jabux.config.jabu) pra explicação de cada um.
+        htmx: "cdn",
+        seguranca: "on",
+        registro: "off",
+        limite: "off",
+        cors: "off",
+        imagens: "on",
+        larguras: "320,640,960,1280",
+    }
+}

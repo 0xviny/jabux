@@ -52,7 +52,7 @@ pub fn find_matching(chars: [str], start: int, opening: str, closing: str): int 
 
 // Divide a lista de parâmetros (entre os parênteses) nos nomes. Cada
 // parâmetro precisa de tipo: `nome: tipo`.
-fn split_parameters(chars: [str], from: int, upto: int, fn_name: str, position: int): [str] ! CompileError {
+fn split_parameters(chars: [str], from: int, upto: int, fn_name: str, position: int, html_names: [str]): [str] ! CompileError {
     // lista vazia?
     var algum = false
     var probe = from
@@ -119,13 +119,14 @@ fn split_parameters(chars: [str], from: int, upto: int, fn_name: str, position: 
     for value in values {
         let vchars = value.chars()
         var k = 0
+        var m = 0
         var ok = false
         if k < vchars.length and is_ident_start(vchars[k]) {
             k = k + 1
             while k < vchars.length and is_ident_part(vchars[k]) {
                 k = k + 1
             }
-            var m = k
+            m = k
             while m < vchars.length and is_space(vchars[m]) {
                 m = m + 1
             }
@@ -139,13 +140,106 @@ fn split_parameters(chars: [str], from: int, upto: int, fn_name: str, position: 
                 position
             ))
         }
-        names.add(value.slice(0, k))
+        // A entrada viaja como "nome" + "?" (tipo opcional) + "#Html"
+        // (tipo Html) + "=padrão", para o gerador saber o que fazer
+        // quando a prop é omitida e se precisa embrulhar em Html.
+        let padrao = parameter_default(value)
+        let equals = parameter_equals(value)
+        var type_end = vchars.length
+        if equals >= 0 {
+            type_end = equals
+        }
+        var type_text = value.slice(m + 1, type_end).trim()
+        var entry = value.slice(0, k)
+        if type_text.ends_with("?") {
+            entry = entry + "?"
+            type_text = type_text.slice(0, type_text.length - 1).trim()
+        }
+        if type_text == "Html" or type_text.ends_with(".Html") or html_names.has(type_text) {
+            entry = entry + "#Html"
+        }
+        if padrao != "" {
+            entry = entry + "=" + padrao
+        }
+        names.add(entry)
     }
     return names
 }
 
+// Posição do `=` de `nome: tipo = padrão`, ou -1 se não houver. O `=`
+// precisa estar no nível de cima (fora de (), [] e {}) e não ser `==`.
+fn parameter_equals(value: str): int {
+    let chars = value.chars()
+    var depth_paren = 0
+    var depth_bracket = 0
+    var depth_brace = 0
+    var index = 0
+    while index < chars.length {
+        let comment_end = skip_comment(chars, index)
+        if comment_end != index {
+            index = comment_end
+            continue
+        }
+        let c = chars[index]
+        if c == "\"" or c == "'" {
+            index = skip_string(chars, index)
+            continue
+        }
+        if c == "(" {
+            depth_paren = depth_paren + 1
+        } else if c == "[" {
+            depth_bracket = depth_bracket + 1
+        } else if c == "\{" {
+            depth_brace = depth_brace + 1
+        } else if c == ")" {
+            depth_paren = depth_paren - 1
+        } else if c == "]" {
+            depth_bracket = depth_bracket - 1
+        } else if c == "\}" {
+            depth_brace = depth_brace - 1
+        } else if c == "=" and depth_paren == 0 and depth_bracket == 0 and depth_brace == 0 {
+            let proximo_ok = index + 1 >= chars.length or chars[index + 1] != "="
+            let anterior_ok = index == 0 or (chars[index - 1] != "=" and chars[index - 1] != "<" and chars[index - 1] != ">" and chars[index - 1] != "!")
+            if proximo_ok and anterior_ok {
+                return index
+            }
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+// O valor padrão de `nome: tipo = padrão`, ou "" se não houver.
+fn parameter_default(value: str): str {
+    let equals = parameter_equals(value)
+    if equals < 0 {
+        return ""
+    }
+    return value.slice(equals + 1, value.length).trim()
+}
+
 // Varre o arquivo procurando `fn nome(...)` e devolve as assinaturas.
+// Nomes locais do tipo `Html` neste arquivo (`Html as H` vira ["H"]).
+fn html_type_names(source: str): [str] {
+    var names: [str] = []
+    for record in scan_imports(source) {
+        if is_module_name(module_basename(record.path)) {
+            for nr in record.names {
+                if nr.name == "Html" {
+                    if nr.alias != "" {
+                        names.add(nr.alias)
+                    } else {
+                        names.add(nr.name)
+                    }
+                }
+            }
+        }
+    }
+    return names
+}
+
 pub fn function_parameters(source: str): {str: [str]} ! CompileError {
+    let html_names = html_type_names(source)
     let chars = source.chars()
     let total = chars.length
     var functions: {str: [str]} = {}
@@ -184,7 +278,7 @@ pub fn function_parameters(source: str): {str: [str]} ! CompileError {
                                 open
                             ))
                         }
-                        let parameters = split_parameters(chars, open + 1, params_end, name, open)?
+                        let parameters = split_parameters(chars, open + 1, params_end, name, open, html_names)?
                         functions[name] = parameters
                         index = params_end + 1
                         continue
@@ -538,7 +632,7 @@ fn join_dir(dir: str, rest: str): str {
 
 // Lê o `main` do `jabu.json` de um pacote, se houver.
 fn json_main(info_text: str): str? {
-    let parsed = json.parse(info_text) catch { return none }
+    let parsed = json.parse(info_text) catch {return none}
     return json.text(parsed, "main")
 }
 
@@ -546,15 +640,11 @@ fn json_main(info_text: str): str? {
 // árvore de pastas. `base_dir` é a pasta do arquivo (relativa ao diretório
 // onde o comando rodou).
 pub fn resolve_module(path: str, base_dir: str): str? {
-    var clean = path
-    if clean.ends_with(".jabux") {
-        clean = clean.slice(0, clean.length - 6)
-    }
-    clean = clean_module_path(clean)
+    let clean = clean_module_path(path)
     if clean.starts_with("std/") or clean.starts_with("jabu/") {
         return none
     }
-    for extension in [".jabux", ".jabu"] {
+    for extension in [".tsx", ".jabux", ".jabu"] {
         let local = join_dir(base_dir, clean + extension)
         if fs.exists(local) and !fs.is_folder(local) {
             return local
@@ -613,7 +703,7 @@ pub fn merge_imported_functions(source: str, base_dir: str, functions: {str: [st
     var merged = functions
     for record in scan_imports(source) {
         if let resolved = resolve_module(record.path, base_dir) {
-            let text = fs.read(resolved) catch { continue }
+            let text = fs.read(resolved) catch {continue}
             let found = function_parameters(text)?
             for name in found.keys() {
                 if !merged.has(name) {
@@ -656,9 +746,20 @@ pub fn raw_inner(expression: str): str? {
     return join_range(chars, k + 1, chars.length - 1).trim()
 }
 
-// A última `fn` declarada antes de `position` aceita o parâmetro
-// `children`? (usado para `{children}` virar a variável certa)
-pub fn inside_children_component(chars: [str], position: int, local_functions: {str: [str]}): bool {
+// Como tratar `{nome}` dentro da última `fn` declarada antes de
+// `position`: "html" (parâmetro `Html`, entra cru via `.valor`),
+// "children" (`children: str`, já renderizado) ou "" (expressão comum,
+// escapada).
+pub fn enclosing_param_kind(chars: [str], position: int, local_functions: {str: [str]}, name: str): str {
+    let name_chars = name.chars()
+    if name_chars.length == 0 or !is_ident_start(name_chars[0]) {
+        return ""
+    }
+    for c in name_chars {
+        if !is_ident_part(c) {
+            return ""
+        }
+    }
     var last_name = ""
     var found_any = false
     var i = 0
@@ -696,13 +797,26 @@ pub fn inside_children_component(chars: [str], position: int, local_functions: {
         i = i + 1
     }
     if !found_any {
-        return false
+        return ""
     }
     let parameters = local_functions.get(last_name) ?? []
     for p in parameters {
-        if p == "children" {
-            return true
+        // nome da entrada: o identificador inicial ("nome?#Html=padrão")
+        let pchars = p.chars()
+        var k = 0
+        while k < pchars.length and is_ident_part(pchars[k]) {
+            k = k + 1
+        }
+        if join_range(pchars, 0, k) == name {
+            let equals = p.index_of("=") ?? p.length
+            if p.slice(0, equals).has("#Html") {
+                return "html"
+            }
+            if name == "children" {
+                return "children"
+            }
+            return ""
         }
     }
-    return false
+    return ""
 }

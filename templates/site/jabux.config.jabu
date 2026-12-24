@@ -1,9 +1,34 @@
 import "jabux/config": Config
 
+// Configuração do site. Todo campo tem padrão: apague o que não quiser
+// mudar. Os campos novos (htmx, seguranca, registro, limite, cors,
+// imagens, larguras) estão com os padrões seguros ativos abaixo.
 pub fn config(): Config {
     return Config {
         pages: "pages",
         components: "components",
         public: "public",
+        css: "on",
+        tailwind: "on",
+        colors: "brand:#7a3ce0,accent:#ff8a3d,leaf:#2bd67b,ink:#171226,lilac:#b48cff",
+        // HTMX pelo CDN. Troque por "local" pra servir o /htmx.js da
+        // pasta public/ (baixe o arquivo e coloque lá), "off" pra não
+        // carregar script nenhum, ou um caminho/URL seu. Se trocar aqui,
+        // passe a mesma origem no <Head htmx="local"> do Layout.
+        htmx: "cdn",
+        // Cabeçalhos de segurança em toda resposta.
+        seguranca: "on",
+        // Log de método, caminho e IP por pedido. O servidor já imprime
+        // "GET / 200"; ligue se quiser o IP junto.
+        registro: "off",
+        // Limite por IP: "off" ou pedidos/segundos, ex. "120/60".
+        limite: "off",
+        // CORS: "off", "*" ou origens separadas por vírgula.
+        cors: "off",
+        // Variantes menores das imagens de public/ no build, pro
+        // <Image> de jabux/image montar o srcset. SVG não entra (vetor
+        // já escala): o favicon.svg continua servido como está.
+        imagens: "on",
+        larguras: "320,640,960,1280",
     }
 }

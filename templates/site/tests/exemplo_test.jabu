@@ -1,0 +1,18 @@
+// Testes nativos da Jabu: rode `jabu test` na raiz do projeto.
+// Arquivos que terminam em _test.jabu são só para teste; o `jabu run`
+// e o `jabu dev` ignoram eles.
+
+import "jabux/ui": Button
+import "jabux/forms": is_email, required
+
+test "botão sai com as classes da variante" {
+    check(Button(children: "Salvar").has("bg-violet-600"))
+    check(Button(variant: "danger", children: "Excluir").has("bg-red-600"))
+}
+
+test "validação de formulário" {
+    check(is_email("ana@exemplo.com"))
+    check(!is_email("ana@"))
+    check_equal(required("", "Informe."), "Informe.")
+    check_equal(required("Ana", "Informe."), "")
+}

@@ -5,8 +5,23 @@
 import jabux: escape_html, safe_url
 
 // Script do HTMX. O `page` do módulo `html` já inclui isso.
-pub fn htmx_script(): str {
-    return "<script src=\"https://unpkg.com/htmx.org@2.0.4\"></script>"
+// A origem é a mesma do campo `htmx` do jabux.config.jabu:
+// "cdn" (unpkg), "local" (/htmx.js da sua pasta public/), "off"
+// (nenhum script) ou um caminho/URL seu ("/vendor/htmx.min.js",
+// "https://..."). Valor fora disso cai no CDN.
+pub fn htmx_script(origem: str = "cdn"): str {
+    var src = "https://unpkg.com/htmx.org@2.0.4"
+    match origem {
+        "cdn" => {}
+        "local" => { src = "/htmx.js" }
+        "off" => { return "" }
+        else => {
+            if origem.starts_with("/") or origem.starts_with("https://") {
+                src = origem
+            }
+        }
+    }
+    return "<script src=\"" + escape_html(safe_url(src)) + "\"></script>"
 }
 
 pub fn hx_get_button(label: str, url: str, target: str): str {

@@ -1,6 +1,10 @@
-// Formulários e cookies. Uso: `import "jabux/forms": parse_form, field`.
+// Formulários, cookies, CSRF e validação.
+// Uso: `import "jabux/forms": field, csrf_field, csrf_ok`.
 
 import jabu/http
+import jabu/crypto
+import jabu/env
+import jabux: escape_html
 
 // Lê o corpo de um <form method="post"> (req.body) como mapa.
 pub fn parse_form(body: str): {str: str} {
@@ -35,6 +39,123 @@ pub fn cookie(req: http.Request, name: str): str {
 }
 
 // A resposta com um cookie HttpOnly. A Jabu permite só um Set-Cookie por resposta.
+// Com JABUX_COOKIE_SECURE=on no ambiente (produção atrás de HTTPS), o cookie
+// ganha o atributo Secure e só viaja criptografado.
 pub fn set_cookie(response: http.Response, name: str, value: str): http.Response {
-    return http.with_header(response, "Set-Cookie", "{name}={http.url_encode(value)}; Path=/; HttpOnly; SameSite=Lax")
+    var atributos = "; Path=/; HttpOnly; SameSite=Lax"
+    if (env.get("JABUX_COOKIE_SECURE") ?? "") == "on" {
+        atributos = atributos + "; Secure"
+    }
+    return http.with_header(response, "Set-Cookie", "{name}={http.url_encode(value)}{atributos}")
+}
+
+// Como set_cookie, com prazo de validade em segundos (0 apaga o cookie).
+pub fn set_cookie_max_age(response: http.Response, name: str, value: str, segundos: int): http.Response {
+    var atributos = "; Path=/; HttpOnly; SameSite=Lax; Max-Age={segundos}"
+    if (env.get("JABUX_COOKIE_SECURE") ?? "") == "on" {
+        atributos = atributos + "; Secure"
+    }
+    return http.with_header(response, "Set-Cookie", "{name}={http.url_encode(value)}{atributos}")
+}
+
+// Apaga um cookie (logout, por exemplo).
+pub fn clear_cookie(response: http.Response, name: str): http.Response {
+    return set_cookie_max_age(response, name, "", 0)
+}
+
+// -- CSRF ---------------------------------------------------------------------
+//
+// Token stateless: HMAC do segredo (variável JABUX_SECRET). O formulário
+// leva o token num campo escondido e o POST confere com `csrf_ok`.
+// Sem JABUX_SECRET definido, o segredo é o de desenvolvimento (conhecido):
+// em produção, defina a variável, senão o token é previsível.
+
+fn csrf_secret(): str {
+    return env.get("JABUX_SECRET") ?? "jabux-dev-secret"
+}
+
+pub fn csrf_token(req: http.Request): str {
+    return crypto.hmac_sha256(csrf_secret(), "jabux-csrf")
+}
+
+// O campo escondido para colocar dentro do <form>: `{raw(csrf_field(req))}`
+// ou, num componente, passe o token como prop.
+pub fn csrf_field(req: http.Request): str {
+    return "<input type=\"hidden\" name=\"_csrf\" value=\"" + escape_html(csrf_token(req)) + "\">"
+}
+
+// O POST veio com o token certo? Confira antes de processar o formulário.
+pub fn csrf_ok(req: http.Request): bool {
+    let enviado = field(req, "_csrf")
+    if enviado == "" {
+        return false
+    }
+    return crypto.equal(enviado, csrf_token(req))
+}
+
+// -- validação ------------------------------------------------------------------
+//
+// Cada validador devolve a mensagem de erro ou "" quando está tudo bem,
+// para montar a lista e mostrar a primeira com `first_error`.
+
+pub fn required(value: str, mensagem: str = "campo obrigatório"): str {
+    if value.trim() == "" {
+        return mensagem
+    }
+    return ""
+}
+
+pub fn is_email(value: str): bool {
+    let clean = value.trim()
+    if clean.has(" ") {
+        return false
+    }
+    let partes = clean.split("@")
+    if partes.length != 2 {
+        return false
+    }
+    if partes[0] == "" or partes[1] == "" {
+        return false
+    }
+    let dominio = partes[1].split(".")
+    if dominio.length < 2 {
+        return false
+    }
+    for pedaco in dominio {
+        if pedaco == "" {
+            return false
+        }
+    }
+    return true
+}
+
+pub fn email_error(value: str, mensagem: str = "e-mail inválido"): str {
+    if value.trim() != "" and !is_email(value) {
+        return mensagem
+    }
+    return ""
+}
+
+pub fn min_length(value: str, minimo: int, mensagem: str): str {
+    if value.trim().length < minimo {
+        return mensagem
+    }
+    return ""
+}
+
+pub fn max_length(value: str, maximo: int, mensagem: str): str {
+    if value.trim().length > maximo {
+        return mensagem
+    }
+    return ""
+}
+
+// A primeira mensagem não vazia da lista, ou "" se não houver erro.
+pub fn first_error(erros: [str]): str {
+    for erro in erros {
+        if erro != "" {
+            return erro
+        }
+    }
+    return ""
 }

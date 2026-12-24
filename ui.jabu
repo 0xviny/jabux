@@ -1,0 +1,219 @@
+// Componentes de UI prontos do JabuX, no estilo React + Tailwind.
+//
+// Uso: `import "jabux/ui": Button, Input, Card` e depois
+// `<Button variant="primary">Salvar</Button>`. As classes são utilidades
+// do Tailwind embutido: o build gera o CSS delas em public/jabux.css.
+// Props têm valor padrão; `className` acrescenta classes suas.
+
+import jabux: escape_html, safe_url, cx
+
+fn button_classes(variant: "primary" | "secondary" | "ghost" | "danger" | "outline", size: "sm" | "md" | "lg", class_name: str): str {
+    var estilo = ""
+    match variant {
+        "primary" => { estilo = "bg-violet-600 text-white hover:bg-violet-500 focus-visible:ring-violet-500" }
+        "secondary" => { estilo = "bg-slate-100 text-slate-900 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 focus-visible:ring-slate-400" }
+        "ghost" => { estilo = "bg-transparent text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 focus-visible:ring-slate-400" }
+        "danger" => { estilo = "bg-red-600 text-white hover:bg-red-500 focus-visible:ring-red-500" }
+        "outline" => { estilo = "border border-slate-300 bg-transparent text-slate-900 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800 focus-visible:ring-slate-400" }
+    }
+    var tamanho = ""
+    match size {
+        "sm" => { tamanho = "px-3 py-1.5 text-sm" }
+        "md" => { tamanho = "px-4 py-2 text-sm" }
+        "lg" => { tamanho = "px-6 py-3 text-base" }
+    }
+    return cx([
+        "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
+        estilo,
+        tamanho,
+        class_name,
+    ])
+}
+
+// `<Button>Salvar</Button>`, `<Button variant="danger" size="sm" disabled>Excluir</Button>`
+pub fn Button(variant: "primary" | "secondary" | "ghost" | "danger" | "outline" = "primary", size: "sm" | "md" | "lg" = "md", type: "button" | "submit" | "reset" = "button", disabled: bool = false, hxGet: str = "", hxPost: str = "", hxTarget: str = "", hxSwap: str = "", className: str = "", children: str = ""): str {
+    var html = "<button type=\"" + escape_html(type) + "\" class=\"" + escape_html(button_classes(variant, size, className)) + "\""
+    if disabled {
+        html = html + " disabled"
+    }
+    if hxGet != "" {
+        html = html + " hx-get=\"" + escape_html(safe_url(hxGet)) + "\""
+    }
+    if hxPost != "" {
+        html = html + " hx-post=\"" + escape_html(safe_url(hxPost)) + "\""
+    }
+    if hxTarget != "" {
+        html = html + " hx-target=\"" + escape_html(hxTarget) + "\""
+    }
+    if hxSwap != "" {
+        html = html + " hx-swap=\"" + escape_html(hxSwap) + "\""
+    }
+    return html + ">" + children + "</button>"
+}
+
+// Link com cara de botão: `<ButtonLink href="/comecar">Começar</ButtonLink>`
+pub fn ButtonLink(href: str, variant: "primary" | "secondary" | "ghost" | "danger" | "outline" = "primary", size: "sm" | "md" | "lg" = "md", className: str = "", children: str = ""): str {
+    return "<a href=\"" + escape_html(safe_url(href)) + "\" class=\"" + escape_html(button_classes(variant, size, className)) + "\">" + children + "</a>"
+}
+
+fn field_classes(error: str, class_name: str): str {
+    var borda = "border-slate-300 focus:border-violet-500 focus:ring-violet-500 dark:border-slate-700"
+    if error != "" {
+        borda = "border-red-500 focus:border-red-500 focus:ring-red-500"
+    }
+    return cx([
+        "w-full rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 dark:bg-slate-900 dark:text-slate-100",
+        borda,
+        class_name,
+    ])
+}
+
+fn field_label(name: str, label: str): str {
+    if label == "" {
+        return ""
+    }
+    return "<label for=\"" + escape_html(name) + "\" class=\"mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300\">" + escape_html(label) + "</label>"
+}
+
+fn field_error(error: str): str {
+    if error == "" {
+        return ""
+    }
+    return "<p class=\"mt-1.5 text-sm text-red-600 dark:text-red-400\">" + escape_html(error) + "</p>"
+}
+
+// `<Input name="email" label="E-mail" type="email" error={erro} required />`
+pub fn Input(name: str, label: str = "", type: "text" | "email" | "password" | "number" | "tel" | "url" | "search" | "date" | "time" | "datetime-local" | "month" | "week" | "hidden" | "checkbox" | "radio" | "file" | "color" | "range" = "text", value: str = "", placeholder: str = "", error: str = "", required: bool = false, disabled: bool = false, className: str = ""): str {
+    var html = "<div>" + field_label(name, label)
+    html = html + "<input id=\"" + escape_html(name) + "\" name=\"" + escape_html(name) + "\" type=\"" + escape_html(type) + "\" value=\"" + escape_html(value) + "\" placeholder=\"" + escape_html(placeholder) + "\" class=\"" + escape_html(field_classes(error, className)) + "\""
+    if required {
+        html = html + " required"
+    }
+    if disabled {
+        html = html + " disabled"
+    }
+    return html + ">" + field_error(error) + "</div>"
+}
+
+// `<Textarea name="mensagem" label="Mensagem" rows={5} />`
+pub fn Textarea(name: str, label: str = "", value: str = "", placeholder: str = "", rows: int = 4, error: str = "", required: bool = false, className: str = ""): str {
+    var html = "<div>" + field_label(name, label)
+    html = html + "<textarea id=\"" + escape_html(name) + "\" name=\"" + escape_html(name) + "\" rows=\"{rows}\" placeholder=\"" + escape_html(placeholder) + "\" class=\"" + escape_html(field_classes(error, className)) + "\""
+    if required {
+        html = html + " required"
+    }
+    return html + ">" + escape_html(value) + "</textarea>" + field_error(error) + "</div>"
+}
+
+// `<Select name="plano" label="Plano" options={["grátis", "pro"]} value="pro" />`
+pub fn Select(name: str, options: [str], label: str = "", value: str = "", error: str = "", required: bool = false, className: str = ""): str {
+    var html = "<div>" + field_label(name, label)
+    html = html + "<select id=\"" + escape_html(name) + "\" name=\"" + escape_html(name) + "\" class=\"" + escape_html(field_classes(error, className)) + "\""
+    if required {
+        html = html + " required"
+    }
+    html = html + ">"
+    for option in options {
+        html = html + "<option value=\"" + escape_html(option) + "\""
+        if option == value {
+            html = html + " selected"
+        }
+        html = html + ">" + escape_html(option) + "</option>"
+    }
+    return html + "</select>" + field_error(error) + "</div>"
+}
+
+// `<Badge variant="success">ativo</Badge>`
+pub fn Badge(variant: "default" | "primary" | "success" | "warning" | "danger" = "default", className: str = "", children: str = ""): str {
+    var estilo = ""
+    match variant {
+        "default" => { estilo = "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300" }
+        "primary" => { estilo = "bg-violet-100 text-violet-800 dark:bg-violet-900 dark:text-violet-200" }
+        "success" => { estilo = "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200" }
+        "warning" => { estilo = "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200" }
+        "danger" => { estilo = "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200" }
+    }
+    let classes = cx([
+        "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium",
+        estilo,
+        className,
+    ])
+    return "<span class=\"" + escape_html(classes) + "\">" + children + "</span>"
+}
+
+// `<Alert variant="success" title="Pronto">Mensagem enviada.</Alert>`
+pub fn Alert(variant: "info" | "success" | "warning" | "danger" = "info", title: str = "", className: str = "", children: str = ""): str {
+    var estilo = ""
+    match variant {
+        "info" => { estilo = "border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100" }
+        "success" => { estilo = "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100" }
+        "warning" => { estilo = "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" }
+        "danger" => { estilo = "border-red-200 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100" }
+    }
+    let classes = cx(["rounded-xl border p-4 text-sm", estilo, className])
+    var html = "<div role=\"alert\" class=\"" + escape_html(classes) + "\">"
+    if title != "" {
+        html = html + "<p class=\"mb-1 font-semibold\">" + escape_html(title) + "</p>"
+    }
+    return html + children + "</div>"
+}
+
+// `<Card title="Notas">...</Card>` (sem title, só o cartão)
+pub fn Card(title: str = "", className: str = "", children: str = ""): str {
+    let classes = cx([
+        "rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900",
+        className,
+    ])
+    var html = "<section class=\"" + escape_html(classes) + "\">"
+    if title != "" {
+        html = html + "<h2 class=\"mb-3 text-base font-semibold text-slate-900 dark:text-slate-100\">" + escape_html(title) + "</h2>"
+    }
+    return html + children + "</section>"
+}
+
+// `<Container>...</Container>`: largura máxima centralizada, como no Tailwind.
+pub fn Container(className: str = "", children: str = ""): str {
+    let classes = cx(["mx-auto w-full max-w-5xl px-4 sm:px-6 lg:px-8", className])
+    return "<div class=\"" + escape_html(classes) + "\">" + children + "</div>"
+}
+
+// `<Stack>...</Stack>`: coluna com respiro (troque o gap pelo className).
+pub fn Stack(className: str = "", children: str = ""): str {
+    let classes = cx(["flex flex-col gap-4", className])
+    return "<div class=\"" + escape_html(classes) + "\">" + children + "</div>"
+}
+
+// `<Row>...</Row>`: linha alinhada ao centro.
+pub fn Row(className: str = "", children: str = ""): str {
+    let classes = cx(["flex items-center gap-3", className])
+    return "<div class=\"" + escape_html(classes) + "\">" + children + "</div>"
+}
+
+pub fn Divider(className: str = ""): str {
+    let classes = cx(["border-t border-slate-200 dark:border-slate-800", className])
+    return "<hr class=\"" + escape_html(classes) + "\">"
+}
+
+// Indicador de carregamento (para estados do HTMX: hx-indicator).
+pub fn Spinner(className: str = ""): str {
+    let classes = cx([
+        "inline-block size-5 animate-spin rounded-full border-2 border-current border-t-transparent",
+        className,
+    ])
+    return "<span role=\"status\" aria-label=\"carregando\" class=\"" + escape_html(classes) + "\"></span>"
+}
+
+// Link de navegação com estado ativo:
+// `<NavLink href="/sobre" current={req.path == "/sobre"}>Sobre</NavLink>`
+pub fn NavLink(href: str, current: bool = false, className: str = "", activeClassName: str = "", children: str = ""): str {
+    var classes = cx([
+        "text-sm font-medium text-slate-600 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100",
+        className,
+    ])
+    var extra = ""
+    if current {
+        classes = cx([classes, "text-slate-900 dark:text-slate-100", activeClassName])
+        extra = " aria-current=\"page\""
+    }
+    return "<a href=\"" + escape_html(safe_url(href)) + "\" class=\"" + escape_html(classes) + "\"" + extra + ">" + children + "</a>"
+}

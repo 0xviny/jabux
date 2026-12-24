@@ -1,9 +1,17 @@
 import jabu/http: Request, Response
+import "jabux/state": query_int
 
 // Só um pedaço de HTML: o HTMX troca o #contador por ele, sem recarregar a página.
 pub fn page(req: Request): Response {
-    let valor = (req.query.get("valor") ?? "0").to_int() catch 0
-    return <span id="contador">
-        <button hx-get={"/contador?valor={valor + 1}"} hx-target="#contador" hx-swap="outerHTML">Cliques: {valor}</button>
+    let valor = query_int(req, "valor", 0)
+    return <span id="contador" class="inline-flex items-center gap-3">
+        <button
+            class="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-violet-500"
+            hx-get={"/contador?valor={valor + 1}"}
+            hx-target="#contador"
+            hx-swap="outerHTML"
+        >
+            Cliques: {valor}
+        </button>
     </span>
 }

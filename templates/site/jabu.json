@@ -8,6 +8,6 @@
     "start": "jabu run build/main.jabu"
   },
   "dependencies": {
-    "jabux": "0.4.0"
+    "jabux": "0.5.0"
   }
 }

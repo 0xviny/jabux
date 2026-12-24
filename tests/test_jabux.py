@@ -549,10 +549,11 @@ class JabuIntegrationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue((app / "jabu.json").is_file())
             self.assertTrue((app / "jabux.config.jabu").is_file())
-            self.assertTrue((app / "pages" / "index.jabux").is_file())
-            self.assertTrue((app / "components" / "Layout.jabux").is_file())
+            self.assertTrue((app / "pages" / "index.tsx").is_file())
+            self.assertTrue((app / "components" / "Layout.tsx").is_file())
+            self.assertTrue((app / "components" / "Hero.tsx").is_file())
             self.assertTrue((app / "pages" / "404.jabux").is_file())
-            self.assertTrue((app / "public" / "estilo.css").is_file())
+            self.assertTrue((app / "styles" / "globals.css").is_file())
             package = app / "jabu_modules" / "jabux"
             package.parent.mkdir(parents=True)
             shutil.copytree(
@@ -726,7 +727,9 @@ class JabuIntegrationTests(unittest.TestCase):
     def test_generated_examples_pass_jabu_check(self):
         output_dir = ROOT / "build"
         output_dir.mkdir(exist_ok=True)
-        for module in ("jabux.jabu", "html.jabu", "forms.jabu", "htmx.jabu"):
+        for module in ("jabux.jabu", "html.jabu", "forms.jabu", "htmx.jabu",
+                       "ui.jabu", "head.jabu", "state.jabu", "api.jabu",
+                       "tailwind.jabu", "config.jabu"):
             shutil.copy(ROOT / module, output_dir / module)
         for example in sorted(EXAMPLES.glob("*.jabux")):
             with self.subTest(example=example.name):
@@ -756,6 +759,12 @@ class JabuIntegrationTests(unittest.TestCase):
             ROOT / "html.jabu",
             ROOT / "forms.jabu",
             ROOT / "htmx.jabu",
+            ROOT / "ui.jabu",
+            ROOT / "head.jabu",
+            ROOT / "state.jabu",
+            ROOT / "api.jabu",
+            ROOT / "tailwind.jabu",
+            ROOT / "config.jabu",
         ]:
             with self.subTest(module=module.name):
                 result = subprocess.run(
@@ -827,3 +836,478 @@ fn f(nome: str): str {
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class TsxSyntaxTests(unittest.TestCase):
+    def test_class_name_and_html_for_become_html(self):
+        generated = compile_source(
+            'fn P(): str { return <label className="x" htmlFor="nome">Nome</label> }'
+        )
+        self.assertIn('class=\\"x\\"', generated)
+        self.assertIn('for=\\"nome\\"', generated)
+        self.assertNotIn("className", generated)
+
+    def test_duplicate_class_and_class_name_is_rejected(self):
+        with self.assertRaisesRegex(JabuxError, "repetido"):
+            compile_source(
+                'fn P(): str { return <div class="a" className="b"></div> }'
+            )
+
+    def test_key_is_accepted_and_not_rendered(self):
+        generated = compile_source(
+            "fn Item(nome: str): str { return <li>{nome}</li> }\n"
+            "fn P(): str { return <ul><Item nome=\"a\" key=\"a\" />"
+            "<li key={1}>b</li></ul> }"
+        )
+        self.assertNotIn("key", generated)
+
+    def test_jsx_comment_disappears(self):
+        generated = compile_source(
+            "fn P(): str { return <main>{/* comentário */}<p>oi</p></main> }"
+        )
+        self.assertNotIn("comentário", generated)
+        self.assertIn("<p>", generated)
+
+    def test_boolean_prop_shorthand_and_default_props(self):
+        generated = compile_source(
+            'fn Button(label: str, variant: str = "primary", disabled: bool = false): str {\n'
+            "    return <button>{label}</button>\n"
+            "}\n"
+            'fn P(): str { return <Button label="Oi" disabled /> }'
+        )
+        self.assertIn('Button("Oi", "primary", true)', generated)
+
+    def test_missing_required_prop_still_rejected_with_defaults(self):
+        with self.assertRaisesRegex(JabuxError, "sem a prop: label"):
+            compile_source(
+                'fn Button(label: str, variant: str = "primary"): str {\n'
+                "    return <button>{label}</button>\n"
+                "}\n"
+                "fn P(): str { return <Button /> }"
+            )
+
+    def test_boolean_attribute_is_conditional(self):
+        generated = compile_source(
+            "fn P(off: bool): str { return <button disabled={off}>x</button> }"
+        )
+        self.assertIn('(if off { " disabled" } else { "" })', generated)
+        self.assertNotIn('disabled=\\"', generated)
+
+    def test_if_expression_in_attribute(self):
+        generated = compile_source(
+            'fn P(feita: bool): str { return <span className={if feita { "a" } else { "b" }}>x</span> }'
+        )
+        self.assertIn("if feita", generated)
+
+    def test_response_return_wraps_template(self):
+        generated = compile_source(
+            "import jabu/http: Request, Response\n"
+            "pub fn page(req: Request): Response { return <p>oi</p> }"
+        )
+        self.assertIn("return html(200,", generated)
+        self.assertIn("import jabu/http: html", generated)
+
+    def test_component_class_name_prop_is_kept(self):
+        generated = compile_source(
+            'fn Box(className: str = "", children: str = ""): str {\n'
+            "    return <div>{children}</div>\n"
+            "}\n"
+            'fn P(): str { return <Box className="extra">oi</Box> }'
+        )
+        self.assertIn('Box("extra",', generated)
+
+
+class EventAttributeTests(unittest.TestCase):
+    def test_dynamic_event_attribute_is_rejected(self):
+        with self.assertRaisesRegex(JabuxError, "não gera JavaScript"):
+            compile_source(
+                "fn P(): str { return <button onclick={acao}>oi</button> }"
+            )
+
+    def test_literal_event_attribute_is_rejected(self):
+        # Sem JS no pacote: on* literal também é erro, não só o dinâmico.
+        with self.assertRaisesRegex(JabuxError, "atributo 'onClick'"):
+            compile_source(
+                'fn P(): str { return <button onClick="oi()">oi</button> }'
+            )
+
+    def test_event_attribute_with_interpolation_is_rejected(self):
+        with self.assertRaisesRegex(JabuxError, "hx-"):
+            compile_source(
+                'fn P(): str { return <form onsubmit="return {x}"></form> }'
+            )
+
+    def test_hx_attributes_still_work(self):
+        generated = compile_source(
+            'fn P(): str { return <button hx-post="/oi" hx-target="#a">oi</button> }'
+        )
+        self.assertIn('hx-post=\\"/oi\\"', generated)
+
+    def test_component_on_click_prop_is_just_a_prop(self):
+        generated = compile_source(
+            "fn B(onClick: str): str { return <button hx-post={onClick}>oi</button> }\n"
+            'fn P(): str { return <B onClick="/oi" /> }'
+        )
+        self.assertIn('B("/oi")', generated)
+
+
+class OptionalPropTests(unittest.TestCase):
+    def test_omitted_optional_prop_passes_none(self):
+        generated = compile_source(
+            "fn Card(titulo: str, subtitulo: str?): str {\n"
+            "    return <section>{titulo}</section>\n"
+            "}\n"
+            'fn P(): str { return <Card titulo="Oi" /> }'
+        )
+        self.assertIn('Card("Oi", none)', generated)
+
+    def test_supplied_optional_prop_passes_the_value(self):
+        generated = compile_source(
+            "fn Card(subtitulo: str?): str { return <section>oi</section> }\n"
+            'fn P(): str { return <Card subtitulo="sub" /> }'
+        )
+        self.assertIn('Card("sub")', generated)
+
+    def test_optional_prop_with_default_uses_the_default(self):
+        generated = compile_source(
+            'fn Card(sub: str? = "padrao"): str { return <section>oi</section> }\n'
+            "fn P(): str { return <Card /> }"
+        )
+        self.assertIn('Card("padrao")', generated)
+
+    def test_required_prop_still_rejected_next_to_optional(self):
+        with self.assertRaisesRegex(JabuxError, "sem a prop: titulo"):
+            compile_source(
+                "fn Card(titulo: str, subtitulo: str?): str {\n"
+                "    return <section>oi</section>\n"
+                "}\n"
+                "fn P(): str { return <Card /> }"
+            )
+
+
+class IfLetTests(unittest.TestCase):
+    def test_if_let_becomes_jabu_if_let(self):
+        generated = compile_source(
+            "fn P(x: str?): str {\n"
+            "    return <main>{if let v = x}<p>{v}</p>"
+            "{:else}<p>sem</p>{/if}</main>\n"
+            "}"
+        )
+        self.assertIn("if let v = x {", generated)
+        self.assertIn("} else {", generated)
+
+    def test_else_if_let_is_chained(self):
+        generated = compile_source(
+            "fn P(x: str?, y: str?): str {\n"
+            "    return <main>{if let v = x}<p>{v}</p>"
+            "{:else if let w = y}<p>{w}</p>"
+            "{:else}<p>sem</p>{/if}</main>\n"
+            "}"
+        )
+        self.assertIn("} else if let w = y {", generated)
+
+    def test_malformed_if_let_is_rejected(self):
+        with self.assertRaisesRegex(JabuxError, "if let nome = expressao"):
+            compile_source(
+                "fn P(x: str?): str { return <main>{if let}<p>x</p>{/if}</main> }"
+            )
+        with self.assertRaisesRegex(JabuxError, "if let nome = expressao"):
+            compile_source(
+                "fn P(x: str?): str { return <main>{if let v}<p>x</p>{/if}</main> }"
+            )
+
+
+class HtmlTypeTests(unittest.TestCase):
+    def test_html_children_are_wrapped_and_rendered_raw(self):
+        generated = compile_source(
+            "import jabux: Html\n"
+            "fn Card(children: Html): str { return <section>{children}</section> }\n"
+            "fn P(nome: str): str { return <Card><p>{nome}</p></Card> }"
+        )
+        self.assertIn("Card(html_confiavel(__jx2.join(\"\")))", generated)
+        self.assertIn("__jx0.add(children.valor)", generated)
+        self.assertIn("import jabux: html_confiavel", generated)
+
+    def test_html_children_in_expression_mode_are_wrapped(self):
+        generated = compile_source(
+            "import jabux: Html\n"
+            "fn Card(children: Html): str { return <section>{children}</section> }\n"
+            "fn P(): str { return wrap(<Card><p>oi</p></Card>) }"
+        )
+        self.assertIn("Card(html_confiavel(", generated)
+
+    def test_html_prop_expression_is_not_escaped_again(self):
+        generated = compile_source(
+            "import jabux: Html\n"
+            "fn Card(corpo: Html): str { return <section>{corpo}</section> }\n"
+            "fn P(h: Html): str { return <Card corpo={h} /> }"
+        )
+        self.assertIn("Card(h)", generated)
+        self.assertIn("__jx0.add(corpo.valor)", generated)
+        self.assertNotIn("escape_html", generated)
+
+    def test_html_prop_literal_is_escaped_and_wrapped(self):
+        generated = compile_source(
+            "import jabux: Html\n"
+            "fn Card(corpo: Html): str { return <section>{corpo}</section> }\n"
+            'fn P(): str { return <Card corpo="a & b" /> }'
+        )
+        self.assertIn('Card(html_confiavel("a &amp; b"))', generated)
+
+    def test_html_children_attribute_expression_passes_through(self):
+        generated = compile_source(
+            "import jabux: Html\n"
+            "fn Card(children: Html): str { return <section>{children}</section> }\n"
+            "fn P(h: Html): str { return <Card children={h} /> }"
+        )
+        self.assertIn("Card(h)", generated)
+        self.assertNotIn("escape_html", generated)
+
+    def test_html_children_without_content_wrap_empty(self):
+        generated = compile_source(
+            "import jabux: Html\n"
+            "fn Card(children: Html): str { return <section>{children}</section> }\n"
+            "fn P(): str { return <Card /> }"
+        )
+        self.assertIn('Card(html_confiavel(""))', generated)
+
+    def test_optional_html_children_without_content_pass_none(self):
+        generated = compile_source(
+            "import jabux: Html\n"
+            "fn Card(children: Html?): str { return <section>oi</section> }\n"
+            "fn P(): str { return <Card /> }"
+        )
+        self.assertIn("Card(none)", generated)
+
+    def test_bare_html_prop_is_rejected(self):
+        with self.assertRaisesRegex(JabuxError, "do tipo Html precisa de valor"):
+            compile_source(
+                "import jabux: Html\n"
+                "fn Card(corpo: Html): str { return <section>{corpo}</section> }\n"
+                "fn P(): str { return <Card corpo /> }"
+            )
+
+    def test_html_type_alias_is_recognized(self):
+        generated = compile_source(
+            "import jabux: Html as H\n"
+            "fn Card(children: H): str { return <section>{children}</section> }\n"
+            "fn P(nome: str): str { return <Card><p>{nome}</p></Card> }"
+        )
+        self.assertIn("Card(html_confiavel(", generated)
+        self.assertIn("__jx0.add(children.valor)", generated)
+
+    def test_core_module_defines_html_type_and_helpers(self):
+        core = (ROOT / "jabux.jabu").read_text(encoding="utf-8")
+        for snippet in (
+            "pub struct Html",
+            "pub fn texto_html",
+            "pub fn html_confiavel",
+            "pub fn raw_html",
+            "pub fn juntar_html",
+            "pub fn render_html",
+        ):
+            self.assertIn(snippet, core)
+        golden = (ROOT / "tests" / "golden" / "jabux.jabu.golden").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(golden, core)
+
+
+class TailwindTests(unittest.TestCase):
+    def test_utilities_variants_and_arbitrary_values(self):
+        from jabux import tailwind_css
+
+        css = tailwind_css(
+            "flex items-center gap-4 bg-violet-600 hover:bg-violet-500 "
+            "md:grid-cols-3 dark:bg-slate-900 w-[320px] bg-black/50 -mt-2 "
+            "w-1/2 text-sm font-semibold desconhecida-xyz".split(),
+            preflight=False,
+        )
+        self.assertIn(".flex{display:flex}", css)
+        self.assertIn(".bg-violet-600{background-color:#7c3aed}", css)
+        self.assertIn(".hover\\:bg-violet-500:hover", css)
+        self.assertIn("@media (min-width:768px)", css)
+        self.assertIn(".md\\:grid-cols-3", css)
+        self.assertIn("@media (prefers-color-scheme:dark)", css)
+        self.assertIn(".w-\\[320px\\]{width:320px}", css)
+        self.assertIn("rgb(0 0 0/0.5)", css)
+        self.assertIn("margin-top:-0.5rem", css)
+        self.assertIn("width:50%", css)
+        self.assertNotIn("desconhecida", css)
+
+    def test_custom_colors_and_container(self):
+        from jabux import parse_colors, tailwind_css
+
+        css = tailwind_css(
+            ["bg-brand", "text-accent", "container"],
+            parse_colors("brand:#7a3ce0,accent:#ff8a3d"),
+            preflight=False,
+        )
+        self.assertIn(".bg-brand{background-color:#7a3ce0}", css)
+        self.assertIn(".text-accent{color:#ff8a3d}", css)
+        self.assertIn("@media (min-width:1280px){.container{max-width:1280px}}", css)
+
+    def test_extract_classes_and_expand_apply(self):
+        from jabux import expand_apply, extract_classes
+
+        classes = extract_classes(
+            'let x = <div className="flex gap-2">\nlet y = "bg-violet-600 text-white"'
+        )
+        self.assertIn("flex", classes)
+        self.assertIn("bg-violet-600", classes)
+        expanded = expand_apply(".botao{ @apply flex items-center gap-2; }")
+        self.assertIn("display:flex", expanded)
+        self.assertIn("gap:0.5rem", expanded)
+        self.assertNotIn("@apply", expanded)
+
+    def test_collect_project_css_bundles_colocated_and_utilities(self):
+        from jabux import collect_project_css, load_project_config
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "styles").mkdir()
+            (root / "components").mkdir()
+            (root / "pages").mkdir()
+            (root / "public").mkdir()
+            (root / "jabux.config.jabu").write_text(
+                'pub fn config(): Config {\n'
+                '    return Config { colors: "brand:#7a3ce0" }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "styles" / "globals.css").write_text(
+                ".botao { @apply flex gap-2; }\n", encoding="utf-8"
+            )
+            (root / "components" / "Card.css").write_text(
+                ".card { color: red; }\n", encoding="utf-8"
+            )
+            (root / "pages" / "index.tsx").write_text(
+                'pub fn page(req: Request): Response {\n'
+                '    return <main className="bg-brand p-4">oi</main>\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "public" / "solto.css").write_text(
+                ".solto { color: blue; }\n", encoding="utf-8"
+            )
+            css = collect_project_css(root, load_project_config(root))
+            self.assertIn("/* components/Card.css */", css)
+            self.assertIn("/* styles/globals.css */", css)
+            self.assertLess(css.index("Card.css"), css.index("globals.css"))
+            self.assertIn("display:flex", css)
+            self.assertIn(".bg-brand{background-color:#7a3ce0}", css)
+            self.assertNotIn(".solto", css)
+
+    @unittest.skipUnless(JABU, "jabu não encontrado")
+    def test_tailwind_parity_between_python_and_jabu(self):
+        from jabux import tailwind_css
+
+        classes = (
+            "flex items-center gap-4 px-4 py-2 bg-violet-600 "
+            "hover:bg-violet-500 text-white rounded-xl shadow-lg "
+            "md:grid-cols-3 dark:bg-slate-900 w-[320px] bg-black/50 -mt-2 "
+            "w-1/3 opacity-75 scale-105 -translate-x-1/2 bg-gradient-to-r "
+            "from-violet-600 to-fuchsia-500 border border-slate-200 "
+            "max-w-7xl mx-auto grid sm:grid-cols-2 lg:grid-cols-4 text-4xl "
+            "tracking-tight truncate line-clamp-2 group-hover:opacity-100 "
+            "peer-checked:bg-emerald-500 first:pt-0 odd:bg-slate-50 !flex "
+            "z-50 inset-x-0 sticky container animate-spin sr-only "
+            "focus:ring-2 ring-brand space-x-4 divide-y divide-slate-200 "
+            "backdrop-blur border-t desconhecida-xyz"
+        ).split()
+        expected = tailwind_css(classes, {"brand": "#7a3ce0"})
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "main.jabu"
+            shutil.copy(ROOT / "tailwind.jabu", Path(folder) / "tailwind.jabu")
+            literal = ", ".join(f'"{classe}"' for classe in classes)
+            program.write_text(
+                'import "tailwind": generate_css\n'
+                "fn main() {\n"
+                f"    print(generate_css([{literal}], \"brand:#7a3ce0\"))\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [JABU, "run", str(program)], capture_output=True, text=True
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.strip(), expected)
+
+
+@unittest.skipUnless(JABU, "jabu não encontrado")
+class NativeTsxProjectTests(unittest.TestCase):
+    def test_native_cli_builds_tsx_api_and_css_bundle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder)
+            (app / "pages" / "api").mkdir(parents=True)
+            (app / "components").mkdir()
+            (app / "styles").mkdir()
+            (app / "public").mkdir()
+            (app / "jabux.config.jabu").write_text(
+                'import "jabux/config": Config\n'
+                "pub fn config(): Config {\n"
+                '    return Config { colors: "brand:#7a3ce0" }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (app / "styles" / "globals.css").write_text(
+                ".botao { @apply flex items-center gap-2; }\n", encoding="utf-8"
+            )
+            (app / "components" / "Botao.tsx").write_text(
+                'pub fn Botao(label: str, variant: str = "primary", disabled: bool = false): str {\n'
+                '    return <button className="rounded-lg bg-brand px-4 py-2 text-white" disabled={disabled}>{label}</button>\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (app / "pages" / "index.tsx").write_text(
+                "import jabu/http: Request, Response\n"
+                "pub fn page(req: Request): Response {\n"
+                "    return <main className=\"p-4\">{/* oi */}"
+                '<Botao label="Oi" key="x" disabled /></main>\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (app / "pages" / "api" / "oi.tsx").write_text(
+                "import jabu/http: Request, Response\n"
+                'import "jabux/api": json_ok\n'
+                "pub fn get(req: Request): Response {\n"
+                '    return json_ok("\\{\\"oi\\": true\\}")\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            package = app / "jabu_modules" / "jabux"
+            package.parent.mkdir(parents=True)
+            shutil.copytree(
+                ROOT,
+                package,
+                ignore=shutil.ignore_patterns(
+                    "tests", "examples", "build", "__pycache__", "jabu_modules",
+                    ".git", "registry",
+                ),
+            )
+            build = subprocess.run(
+                [JABU, "run", str(package / "bin" / "jabux.jabu"), "build", "."],
+                cwd=app,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+            generated = (app / "build" / "pages" / "index.jabu").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('Botao("Oi", "primary", true)', generated)
+            main = (app / "build" / "main.jabu").read_text(encoding="utf-8")
+            self.assertIn('http.get("/api/oi"', main)
+            css = (app / "public" / "jabux.css").read_text(encoding="utf-8")
+            self.assertIn("/* styles/globals.css */", css)
+            self.assertIn("display:flex", css)
+            self.assertIn(".bg-brand{background-color:#7a3ce0}", css)
+            # classes dos componentes prontos do pacote entram no bundle
+            self.assertIn(".bg-violet-600{background-color:#7c3aed}", css)
+            check = subprocess.run(
+                [JABU, "check", str(app / "build" / "main.jabu")],
+                cwd=app,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(check.returncode, 0, check.stdout + check.stderr)

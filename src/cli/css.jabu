@@ -1,0 +1,128 @@
+// Bundle de CSS do build: CSS próprio do projeto (co-localizado) +
+// utilidades do Tailwind embutido, gravado em <public>/jabux.css.
+//
+// CSS co-localizado é qualquer `.css` fora de public/ (servido como
+// está), build/ e jabu_modules/: `styles/globals.css`,
+// `components/Card.css` ao lado do `Card.tsx`, etc. Eles entram em ordem
+// alfabética de caminho, com `@apply` expandido, antes das utilidades.
+
+import jabu/fs
+import "../../tailwind": generate_css, extract_classes, expand_apply
+import "config": ProjectConfig
+
+fn join_path(left: str, right: str): str {
+    if right == "" {
+        return left
+    }
+    if left == "" or left == "." {
+        return right
+    }
+    if left.ends_with("/") or left.ends_with("\\") {
+        return left + right
+    }
+    return left + "/" + right
+}
+
+fn ignored_directory(name: str, relative_directory: str): bool {
+    if name == "build" or name == "jabu_modules" or name == "node_modules" or name.starts_with(".") {
+        return true
+    }
+    let top = relative_directory == ""
+    return top and (name == "tests" or name == "docs" or name == "registry" or name == "templates")
+}
+
+struct Coleta {
+    fontes: [str] = []
+    estilos: [str] = []
+}
+
+fn coletar(root: str, relative_directory: str, public_path: str, coleta: Coleta): Coleta {
+    let directory = join_path(root, relative_directory)
+    let names = fs.list(directory) catch {return coleta}
+    var resultado = coleta
+    for name in names {
+        let relative_path = join_path(relative_directory, name)
+        let full_path = join_path(root, relative_path)
+        if fs.is_folder(full_path) {
+            if relative_path == public_path {
+                continue
+            }
+            let nested_project = fs.exists(join_path(full_path, "jabu.json"))
+            if !ignored_directory(name, relative_directory) and !nested_project {
+                resultado = coletar(root, relative_path, public_path, resultado)
+            }
+        } else if name.ends_with(".jabux") or name.ends_with(".tsx") or name.ends_with(".jabu") {
+            resultado.fontes.add(relative_path)
+        } else if name.ends_with(".css") {
+            resultado.estilos.add(relative_path)
+        }
+    }
+    return resultado
+}
+
+fn ordenar(valores: [str]): [str] {
+    var ordenados = valores
+    var i = 1
+    while i < ordenados.length {
+        let atual = ordenados[i]
+        var j = i
+        while j > 0 and ordenados[j - 1] > atual {
+            ordenados[j] = ordenados[j - 1]
+            j = j - 1
+        }
+        ordenados[j] = atual
+        i = i + 1
+    }
+    return ordenados
+}
+
+// Gera <public>/jabux.css. Devolve false quando desligado na config ou
+// quando o projeto não tem pasta public/ configurada.
+pub fn generate_css_bundle(root: str, config: ProjectConfig): bool ! str {
+    if config.css == "off" and config.tailwind == "off" {
+        return false
+    }
+    if config.public == "" {
+        print("jabux: CSS não gerado (public vazio na configuração)")
+        return false
+    }
+    let coleta = coletar(root, "", config.public, Coleta {})
+    var pedacos: [str] = []
+    pedacos.add("/* Gerado pelo JabuX no build. Não edite: mude o CSS do projeto ou as classes. */")
+    if config.css != "off" {
+        for relative_path in ordenar(coleta.estilos) {
+            let texto = fs.read(join_path(root, relative_path)) catch {continue}
+            pedacos.add("/* " + relative_path.replace("\\", "/") + " */")
+            pedacos.add(expand_apply(texto, config.colors).trim())
+        }
+    }
+    if config.tailwind != "off" {
+        var classes: [str] = []
+        for relative_path in coleta.fontes {
+            let texto = fs.read(join_path(root, relative_path)) catch {continue}
+            for classe in extract_classes(texto) {
+                classes.add(classe)
+            }
+        }
+        // classes dos componentes prontos do pacote (jabux/ui, jabux/html)
+        for modulo in ["ui.jabu", "html.jabu"] {
+            let caminho = join_path(root, "jabu_modules/jabux/" + modulo)
+            let texto = fs.read(caminho) catch {continue}
+            for classe in extract_classes(texto) {
+                classes.add(classe)
+            }
+        }
+        pedacos.add("/* utilidades (Tailwind embutido do JabuX) */")
+        pedacos.add(generate_css(classes, config.colors))
+    }
+    let destino = join_path(root, join_path(config.public, "jabux.css"))
+    let pasta = join_path(root, config.public)
+    fs.make_folder(pasta) catch e {
+        return error("não consegui criar {pasta}: {e}")
+    }
+    fs.write(destino, pedacos.join("\n") + "\n") catch e {
+        return error("não consegui escrever {destino}: {e}")
+    }
+    print("css gerado {destino}")
+    return true
+}

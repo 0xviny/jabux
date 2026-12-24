@@ -6,6 +6,8 @@ import "compiler/compile": compile_source
 import "cli/config": ProjectConfig, load
 import "cli/components": prepare
 import "cli/pages": generate
+import "cli/css": generate_css_bundle
+import "cli/images": generate_images
 
 fn join_path(directory: str, name: str): str {
     if name == "" {
@@ -118,7 +120,13 @@ fn copy_jabu_file(source_path: str, output_path: str): bool {
 fn compile_jabux_file(root: str, relative_directory: str, filename: str, config: ProjectConfig): bool {
     let relative_path = join_path(relative_directory, filename)
     let source_path = join_path(root, relative_path)
-    let output_name = filename.slice(0, filename.length - ".jabux".length) + ".jabu"
+    var stem = filename
+    if filename.ends_with(".jabux") {
+        stem = filename.slice(0, filename.length - ".jabux".length)
+    } else if filename.ends_with(".tsx") {
+        stem = filename.slice(0, filename.length - ".tsx".length)
+    }
+    let output_name = stem + ".jabu"
     let output_path = join_path(root, join_path("build", join_path(relative_directory, output_name)))
     let original = fs.read(source_path) catch e {
         print("jabux: não consegui ler {source_path}: {e}")
@@ -155,10 +163,12 @@ fn build_directory(root: str, relative_directory: str, config: ProjectConfig): b
         let relative_path = join_path(relative_directory, name)
         let source_path = join_path(root, relative_path)
         if fs.is_folder(source_path) {
-            if !ignored_directory(name, relative_directory) {
+            // pasta com jabu.json próprio é outro projeto (ex.: examples/tarefas)
+            let nested_project = fs.exists(join_path(source_path, "jabu.json"))
+            if !ignored_directory(name, relative_directory) and !nested_project {
                 ok = build_directory(root, relative_path, config) and ok
             }
-        } else if name.ends_with(".jabux") {
+        } else if name.ends_with(".jabux") or name.ends_with(".tsx") {
             ok = compile_jabux_file(root, relative_directory, name, config) and ok
         } else if name.ends_with(".jabu") {
             let output_path = join_path(root, join_path("build", relative_path))
@@ -225,7 +235,7 @@ fn create_project(path: str): bool {
     let manifest_path = join_path(path, "jabu.json")
     let manifest = fs.read(manifest_path) catch ""
     let named = manifest.replace("\"name\": \"site\"", "\"name\": \"{folder_name(path)}\"")
-    fs.write(manifest_path, named.replace("\"jabux\": \"0.4.0\"", "\"jabux\": \"{version}\"")) catch e {
+    fs.write(manifest_path, named.replace("\"jabux\": \"0.5.0\"", "\"jabux\": \"{version}\"")) catch e {
         print("jabux: não consegui escrever {manifest_path}: {e}")
         return false
     }
@@ -294,11 +304,20 @@ pub fn run(): ! str {
         let config = load(root) catch e {
             return error("jabux: configuração inválida: {e}")
         }
-        if config.pages != "" and fs.exists(join_path(root, config.pages)) and fs.exists(join_path(root, "main.jabux")) {
-            return error("jabux: não misture pages/ com main.jabux; use apenas páginas por arquivo ou uma entrada manual")
+        if config.pages != "" and fs.exists(join_path(root, config.pages)) and (fs.exists(join_path(root, "main.jabux")) or fs.exists(join_path(root, "main.tsx"))) {
+            return error("jabux: não misture pages/ com main.jabux/main.tsx; use apenas páginas por arquivo ou uma entrada manual")
         }
         if build_directory(root, "", config) {
-            let page_count = generate(root, config.pages, config.public) catch e {
+            if fs.exists(join_path(root, "jabux.config.jabu")) or (config.pages != "" and fs.exists(join_path(root, config.pages))) {
+                generate_css_bundle(root, config) catch e {
+                    return error("jabux: erro ao gerar CSS: {e}")
+                }
+            }
+            generate_images(root, config)
+            if config.htmx == "local" and !fs.exists(join_path(root, join_path(config.public, "htmx.js"))) {
+                print("jabux: aviso: htmx: \"local\" mas não achei {config.public}/htmx.js — baixe o HTMX e coloque lá, ou volte pra \"cdn\"")
+            }
+            let page_count = generate(root, config) catch e {
                 return error("jabux: erro ao gerar rotas: {e}")
             }
             print("build concluído em {root}/build")

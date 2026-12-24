@@ -1,10 +1,14 @@
 import jabu/http: Request, Response
+import "jabux/ui": ButtonLink
 
 // Quando nenhuma página serve. O JabuX responde com 404 sozinho.
 pub fn page(req: Request): Response {
     return <Layout titulo="Não encontrado">
-        <h1>Essa página não existe</h1>
-        <p>Não achei <code>{req.path}</code>.</p>
-        <a href="/">Voltar pro início</a>
+        <p class="text-sm font-semibold uppercase tracking-widest text-accent">404</p>
+        <h1 class="mt-2 text-3xl font-bold tracking-tight text-white">Essa página não existe</h1>
+        <p class="mt-3 text-slate-300">Não achei <code class="rounded bg-white/10 px-1.5 py-0.5 text-sm">{req.path}</code>.</p>
+        <div class="mt-6">
+            <ButtonLink href="/">Voltar pro início</ButtonLink>
+        </div>
     </Layout>
 }

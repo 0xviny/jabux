@@ -1,0 +1,120 @@
+// Imagens no espírito do next/image, sem JavaScript nenhum: o build
+// gera variantes menores das imagens de public/ em public/_jabux/img/
+// (config `imagens`/`larguras` do jabux.config.jabu) e este componente
+// monta o <img> com srcset/sizes pro navegador escolher o tamanho
+// certo, width/height pra página não pular enquanto carrega (CLS) e
+// loading lazy por padrão.
+//
+// Uso: `import "jabux/image": Image` e depois
+//   <Image src="/fotos/praia.jpg" alt="Praia ao entardecer" largura={1600} altura={900} />
+// `largura`/`altura` são o tamanho real do arquivo. Com a largura, o
+// srcset só promete variantes menores que a original (as que o build
+// gera); sem ela, sai um <img> simples, sem srcset.
+// `prioridade` é pra imagem principal da tela (o hero): carrega já,
+// sem lazy. `alt` é obrigatório: imagem decorativa usa alt="" com
+// decorativa={true}, pra leitor de tela pular ela de propósito.
+// SVG e imagem de outro site (https://...) passam direto, sem srcset:
+// vetor já escala sozinho e o build não baixa imagem de fora.
+
+import jabux: escape_html, safe_url, cx
+
+// As larguras padrão das variantes (as mesmas do jabux.config.jabu).
+pub const LARGURAS_PADRAO = [320, 640, 960, 1280]
+
+// É uma imagem local que o build sabe redimensionar?
+pub fn eh_local_redimensionavel(src: str): bool {
+    if !src.starts_with("/") {
+        return false
+    }
+    let minusculo = src.lower()
+    return minusculo.ends_with(".png") or minusculo.ends_with(".jpg") or minusculo.ends_with(".jpeg")
+}
+
+// O caminho da variante de uma largura: "/fotos/praia.jpg" em 640 vira
+// "/_jabux/img/fotos/praia-640.jpg" — o mesmo lugar onde o build grava
+// (public/_jabux/img/fotos/praia-640.jpg). Sem extensão, devolve o src.
+pub fn variante(src: str, largura: int): str {
+    var caminho = src
+    if caminho.starts_with("/") {
+        caminho = caminho.slice(1, caminho.length)
+    }
+    var ponto = -1
+    var i = 0
+    for letra in caminho.chars() {
+        if letra == "." {
+            ponto = i
+        }
+        if letra == "/" {
+            ponto = -1
+        }
+        i = i + 1
+    }
+    if ponto <= 0 {
+        return src
+    }
+    let nome = caminho.slice(0, ponto)
+    let extensao = caminho.slice(ponto, caminho.length)
+    return "/_jabux/img/{nome}-{largura}{extensao}"
+}
+
+// O valor do srcset: as variantes menores que a original, e a original
+// por último com a largura dela. Sem largura conhecida (0) ou sem
+// nenhuma variante menor, devolve "" e o <img> fica simples.
+pub fn srcset(src: str, larguras: [int], largura_original: int): str {
+    if largura_original <= 0 or !eh_local_redimensionavel(src) {
+        return ""
+    }
+    var partes: [str] = []
+    for largura in larguras {
+        if largura > 0 and largura < largura_original {
+            partes.add("{variante(src, largura)} {largura}w")
+        }
+    }
+    if partes.length == 0 {
+        return ""
+    }
+    partes.add("{src} {largura_original}w")
+    return partes.join(", ")
+}
+
+// O sizes padrão: a imagem ocupa a tela toda até a largura dela, e
+// depois para nela. Quem sabe o layout passa o seu (ex.: sizes="50vw").
+pub fn sizes_padrao(largura: int): str {
+    if largura > 0 {
+        return "(max-width: {largura}px) 100vw, {largura}px"
+    }
+    return "100vw"
+}
+
+pub fn Image(src: str, alt: str, largura: int = 0, altura: int = 0, className: str = "", prioridade: bool = false, decorativa: bool = false, larguras: [int] = [320, 640, 960, 1280], sizes: str = ""): str {
+    var html = "<img src=\"" + escape_html(safe_url(src)) + "\" alt=\"" + escape_html(alt) + "\""
+    if decorativa {
+        html = html + " role=\"presentation\""
+    }
+    if largura > 0 {
+        html = html + " width=\"{largura}\""
+    }
+    if altura > 0 {
+        html = html + " height=\"{altura}\""
+    }
+    let conjunto = srcset(src, larguras, largura)
+    if conjunto != "" {
+        html = html + " srcset=\"" + escape_html(conjunto) + "\""
+        var tamanhos = sizes
+        if tamanhos == "" {
+            tamanhos = sizes_padrao(largura)
+        }
+        html = html + " sizes=\"" + escape_html(tamanhos) + "\""
+    }
+    if prioridade {
+        html = html + " loading=\"eager\" fetchpriority=\"high\""
+    } else {
+        html = html + " loading=\"lazy\""
+    }
+    html = html + " decoding=\"async\""
+    let classes = cx([className])
+    if classes != "" {
+        html = html + " class=\"" + escape_html(classes) + "\""
+    }
+    return html + ">"
+}
