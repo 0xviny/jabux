@@ -10,7 +10,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Instalar a Jabu
-        run: curl -fsSL https://jabu.vinipires.dev/install.sh | sh
+        run: |
+          curl -fsSL https://jabu.vinipires.dev/install.sh | sh
+          echo "$HOME/.jabu/bin" >> "$GITHUB_PATH"
+      - name: Conferir a Jabu
+        run: jabu version
       - name: Instalar o Python (só para os testes de manutenção)
         uses: actions/setup-python@v5
         with:
