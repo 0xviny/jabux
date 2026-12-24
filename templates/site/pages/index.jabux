@@ -5,8 +5,8 @@ import "jabux/ui": Button, Card, Stack
 pub fn page(req: Request): Response {
     let nome = req.query.get("nome") ?? "mundo"
     let passos = [
-        "Edite pages/index.tsx",
-        "Crie uma página nova em pages/ (.tsx ou .jabux)",
+        "Edite pages/index.jabux",
+        "Crie uma página nova em pages/ (arquivo .jabux)",
         "Use classes do Tailwind direto no className",
         "Coloque imagens em public/ e CSS em styles/",
     ]

@@ -1,7 +1,7 @@
 // Rotas de API JSON: arquivos em pages/api/ exportam get/post/put/patch/
 // delete (sem `page`) e respondem JSON.
 //
-//   // pages/api/tarefas.tsx
+//   // pages/api/tarefas.jabux
 //   import jabu/http: Request, Response
 //   import "jabux/api": json_ok, json_error
 //

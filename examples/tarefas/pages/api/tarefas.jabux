@@ -4,7 +4,7 @@ import "jabux/api": json_ok, json_created, json_error
 
 // GET /api/tarefas
 pub fn get(req: Request): Response {
-    return json_ok("\{\"tarefas\": [\"Aprender Jabu\", \"Criar um componente .tsx\", \"Publicar o site\"]\}")
+    return json_ok("\{\"tarefas\": [\"Aprender Jabu\", \"Criar um componente .jabux\", \"Publicar o site\"]\}")
 }
 
 // POST /api/tarefas com {"titulo": "..."}

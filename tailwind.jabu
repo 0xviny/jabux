@@ -1,6 +1,6 @@
 // Tailwind embutido do JabuX: motor de utilitários próprio, sem Node.
 //
-// O build varre os literais de classe dos fontes (.jabux/.tsx/.jabu) e gera
+// O build varre os literais de classe dos fontes (.jabux/.jabu) e gera
 // `public/jabux.css` só com o que é usado: utilidades estilo Tailwind,
 // variantes (hover:, focus:, dark:, sm/md/lg/xl/2xl, group-hover:),
 // valores arbitrários (w-[320px], bg-[#171226]), opacidade (bg-black/50)

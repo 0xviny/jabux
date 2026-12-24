@@ -644,7 +644,7 @@ pub fn resolve_module(path: str, base_dir: str): str? {
     if clean.starts_with("std/") or clean.starts_with("jabu/") {
         return none
     }
-    for extension in [".tsx", ".jabux", ".jabu"] {
+    for extension in [".jabux", ".jabu"] {
         let local = join_dir(base_dir, clean + extension)
         if fs.exists(local) and !fs.is_folder(local) {
             return local

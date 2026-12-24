@@ -1,6 +1,6 @@
 # Meu site
 
-Feito com [Jabu](https://jabu.vinipires.dev) e JabuX 0.5: componentes `.tsx`
+Feito com [Jabu](https://jabu.vinipires.dev) e JabuX 0.5: componentes `.jabux`
 no estilo React, Tailwind embutido (sem Node), CSS co-localizado e HTMX,
 tudo renderizado no servidor.
 
@@ -10,8 +10,8 @@ jabu dev
 
 Abre em <http://localhost:8080>. Depois de mudar um arquivo, pare com Ctrl+C e rode `jabu dev` de novo.
 
-- `pages/`: cada arquivo vira uma rota (`pages/index.tsx` é `/`, `pages/sobre.jabux` é `/sobre`); `pages/api/` é rota de API JSON
-- `components/`: componentes como `Layout.tsx` e `Hero.tsx`, importados automaticamente
+- `pages/`: cada arquivo vira uma rota (`pages/index.jabux` é `/`, `pages/sobre.jabux` é `/sobre`); `pages/api/` é rota de API JSON
+- `components/`: componentes como `Layout.jabux` e `Hero.jabux`, importados automaticamente
 - `styles/globals.css`: seu CSS (com `@apply`); o build junta com o Tailwind em `public/jabux.css`
 - `public/`: imagens e outros arquivos, servidos do jeito que estão; fotos
   PNG/JPG ganham variantes otimizadas em `public/_jabux/img/` no build —

@@ -5,12 +5,12 @@ import "jabux/forms": field, csrf_field, csrf_ok, required
 import "jabux/state": state_str, set_state
 
 fn pagina(req: Request, extra: str, erro: str): Response {
-    let tarefas = ["Aprender Jabu", "Criar um componente .tsx", "Publicar o site"]
+    let tarefas = ["Aprender Jabu", "Criar um componente .jabux", "Publicar o site"]
     return <>
         {raw("<!doctype html>")}
         <html lang="pt-BR">
             <head>
-                <Head title="Tarefas" description="Exemplo JabuX 0.5 com .tsx, Tailwind, estado e CSRF" />
+                <Head title="Tarefas" description="Exemplo JabuX 0.5 com .jabux, Tailwind, estado e CSRF" />
             </head>
             <body>
                 <main className="py-10">

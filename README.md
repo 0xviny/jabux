@@ -2,7 +2,7 @@
 
 <img src="assets/banner.png" alt="JabuX" width="640">
 
-**Framework web em [Jabu](https://jabu.vinipires.dev) no estilo React/Next: componentes `.tsx`, Tailwind embutido sem Node, UI pronta e [HTMX](https://htmx.org/) — renderizado no servidor.**
+**Framework web em [Jabu](https://jabu.vinipires.dev) no estilo React/Next: componentes `.jabux`, Tailwind embutido sem Node, UI pronta e [HTMX](https://htmx.org/) — renderizado no servidor.**
 
 ![Versão](https://img.shields.io/badge/vers%C3%A3o-0.5.0-7A3CE0)
 ![Jabu](https://img.shields.io/badge/Jabu-1.14%2B-2BD67B)
@@ -10,8 +10,8 @@
 
 </div>
 
-```tsx
-// pages/index.tsx
+```jabux
+// pages/index.jabux
 import jabu/http: Request, Response
 import "jabux/ui": Button, Card
 
@@ -37,7 +37,7 @@ pub fn page(req: Request): Response {
 - [Estrutura de um projeto](#estrutura-de-um-projeto)
 - [Comandos](#comandos)
 - [Páginas e rotas](#páginas-e-rotas)
-- [Arquivos .tsx e sintaxe React](#arquivos-tsx-e-sintaxe-react)
+- [Sintaxe estilo React em arquivos .jabux](#sintaxe-estilo-react-em-arquivos-jabux)
 - [Componentes](#componentes)
 - [CSS e Tailwind embutido](#css-e-tailwind-embutido)
 - [Componentes de UI](#componentes-de-ui)
@@ -58,7 +58,7 @@ pub fn page(req: Request): Response {
 ## O que é
 
 O JabuX é o framework web da Jabu com a experiência de desenvolvimento do
-React/Next: você escreve componentes `.tsx` com `className`, props com valor
+React/Next: você escreve componentes `.jabux` com `className`, props com valor
 padrão e classes do Tailwind, e o compilador gera Jabu puro. A diferença
 honesta: **não há React rodando no navegador**. A Jabu compila para nativo,
 o HTML sai pronto do servidor (SSR) e a interatividade fica com o HTMX.
@@ -103,7 +103,7 @@ jabu dev
 ```
 
 Abra <http://localhost:8080>. O `jabu init` baixa o JabuX, cria o projeto com
-`Layout.tsx`, `Hero.tsx`, páginas `.tsx`/`.jabux`, contato com CSRF, 404 e CSS
+`Layout.jabux`, `Hero.jabux`, páginas `.jabux`, contato com CSRF, 404 e CSS
 com Tailwind, e já instala tudo. O `jabu dev` compila, gera o CSS e sobe o servidor.
 
 Depois de mudar um arquivo, pare com Ctrl+C e rode `jabu dev` de novo.
@@ -118,7 +118,7 @@ jabu run build/examples/index.jabu
 ```
 
 O exemplo do contador é `build/examples/counter.jabu`. O app completo da 0.5
-fica em [`examples/tarefas/`](examples/tarefas/) (`.tsx` + Tailwind + UI +
+fica em [`examples/tarefas/`](examples/tarefas/) (`.jabux` + Tailwind + UI +
 estado + CSRF + API JSON).
 
 ## Estrutura de um projeto
@@ -128,14 +128,14 @@ meu-site/
 ├── jabu.json                  dependências e os scripts dev, gerar e start
 ├── jabux.config.jabu          pastas, css/tailwind liga-desliga e cores
 ├── pages/
-│   ├── index.tsx              rota /
-│   ├── sobre.jabux            /sobre (misturar .tsx e .jabux é ok)
+│   ├── index.jabux            rota /
+│   ├── sobre.jabux            /sobre
 │   ├── contato.jabux          /contato, com GET e POST
-│   ├── api/tarefas.tsx        /api/tarefas, rota de API JSON
+│   ├── api/tarefas.jabux      /api/tarefas, rota de API JSON
 │   └── 404.jabux              quando nenhuma página serve
 ├── components/
-│   ├── Layout.tsx             componente importado automaticamente
-│   └── Hero.tsx
+│   ├── Layout.jabux           componente importado automaticamente
+│   └── Hero.jabux
 ├── styles/
 │   └── globals.css            seu CSS (com @apply)
 ├── public/
@@ -161,12 +161,12 @@ Os três do meio são scripts do `jabu.json` do projeto. Sem eles, o comando de 
 
 | Arquivo | Rota |
 |---|---|
-| `pages/index.tsx` | `/` |
+| `pages/index.jabux` | `/` |
 | `pages/about.jabux` | `/about` |
-| `pages/users/[id].tsx` | `/users/:id` |
-| `pages/docs/[...pagina].tsx` | `/docs/*pagina`: pega o resto, como `/docs/guias/api` |
-| `pages/api/tarefas.tsx` | `/api/tarefas` (API JSON) |
-| `pages/404.tsx` ou `404.jabux` | quando nenhuma rota serve |
+| `pages/users/[id].jabux` | `/users/:id` |
+| `pages/docs/[...pagina].jabux` | `/docs/*pagina`: pega o resto, como `/docs/guias/api` |
+| `pages/api/tarefas.jabux` | `/api/tarefas` (API JSON) |
+| `pages/404.jabux` | quando nenhuma rota serve |
 
 Cada página exporta `pub fn page(req: Request): Response`. Quando a função retorna `Response`, o template vira `html(200, ...)` sozinho. Os parâmetros chegam em `req.params`: `req.params.get("id")`, `req.params.get("pagina")`.
 
@@ -177,15 +177,14 @@ Cada página exporta `pub fn page(req: Request): Response`. Quando a função re
 
 ### Rotas manuais
 
-Para registrar as rotas você mesmo, use um `main.tsx` (ou `main.jabux`) na raiz **no lugar de** `pages/` (apague a pasta, não misture os dois). O `build` gera `build/main.jabu`. Lá dá pra usar tudo da `jabu/http`, como `http.static("/", "public")` e `http.fallback(...)`.
+Para registrar as rotas você mesmo, use um `main.jabux` na raiz **no lugar de** `pages/` (apague a pasta, não misture os dois). O `build` gera `build/main.jabu`. Lá dá pra usar tudo da `jabu/http`, como `http.static("/", "public")` e `http.fallback(...)`.
 
-## Arquivos .tsx e sintaxe React
+## Sintaxe estilo React em arquivos .jabux
 
-`.tsx` e `.jabux` são a mesma linguagem de template; a extensão `.tsx` existe
-para o projeto ter a cara de um app React/Next. A sintaxe aceita o que você
-espera do JSX:
+Tudo é arquivo `.jabux` — só Jabu e JabuX, sem JavaScript no projeto. A
+sintaxe dos templates aceita o que você espera do JSX:
 
-```tsx
+```jabux
 pub fn Cartao(titulo: str, destaque: bool = false, children: str = ""): str {
     return <section className="rounded-2xl border p-6 shadow-sm">
         {/* comentário JSX some do HTML */}
@@ -225,7 +224,7 @@ pub fn Cartao(titulo: str, destaque: bool = false, children: str = ""): str {
 
 ### Texto, atributos, condicionais e loops
 
-```tsx
+```jabux
 let texto = <p>Olá, {nome}! Você tem {idade} anos.</p>
 let caixa = <div className={cx(["card", class_if(ativo, "card-ativo")])}></div>
 
@@ -257,8 +256,8 @@ HTML gerado por componentes ou pelo framework, **nunca** com texto do usuário.
 
 Um componente é uma função cujo nome começa com maiúscula. Os atributos precisam bater com os parâmetros.
 
-```tsx
-// components/Welcome.tsx
+```jabux
+// components/Welcome.jabux
 pub fn Welcome(nome: str, apelido: str = "", children: str = ""): str {
     return <section className="rounded-2xl border p-6">
         <h1 className="text-2xl font-bold">Olá, {nome}!</h1>
@@ -267,7 +266,7 @@ pub fn Welcome(nome: str, apelido: str = "", children: str = ""): str {
 }
 ```
 
-```tsx
+```jabux
 <Welcome nome={nome}>
     <p>Este parágrafo é filho do Welcome.</p>
 </Welcome>
@@ -281,7 +280,7 @@ pub fn Welcome(nome: str, apelido: str = "", children: str = ""): str {
   `html_confiavel(s)`/`raw_html(s)` embrulham HTML em que você confia,
   `juntar_html([...])` junta pedaços e `render_html(h)` volta para `str`.
 - Sem o parâmetro `children`, o componente não aceita filhos.
-- Um arquivo em `components/` com nome PascalCase (`.tsx`, `.jabux` ou `.jabu`)
+- Um arquivo em `components/` com nome PascalCase (`.jabux` ou `.jabu`)
   é importado automaticamente quando usado como tag. Ele precisa exportar uma
   função pública com o mesmo nome do arquivo.
 
@@ -290,13 +289,13 @@ pub fn Welcome(nome: str, apelido: str = "", children: str = ""): str {
 Não precisa de Node, PostCSS nem `tailwind.config.js`. No build, o JabuX:
 
 1. Junta o CSS próprio do projeto — qualquer `.css` fora de `public/`, como
-   `styles/globals.css` ou `components/Card.css` ao lado do `Card.tsx` — em
+   `styles/globals.css` ou `components/Card.css` ao lado do `Card.jabux` — em
    ordem alfabética, expandindo `@apply`.
-2. Varre os literais de classe dos fontes (`.tsx`/`.jabux`/`.jabu`) e gera só
+2. Varre os literais de classe dos fontes (`.jabux`/`.jabu`) e gera só
    as utilidades usadas, com preflight enxuto.
 3. Grava tudo em `public/jabux.css`, que o `<Head>`/`<Styles />` linka.
 
-```tsx
+```jabux
 <div className="flex items-center justify-between gap-4 rounded-2xl bg-violet-600 p-6 text-white shadow-lg hover:bg-violet-500 dark:bg-violet-800 md:p-8">
     <span className="text-sm font-medium">Plano</span>
     <span className="w-[320px] max-w-full truncate">valor arbitrário também</span>
@@ -335,7 +334,7 @@ gera `bg-brand`, `text-brand`, `ring-brand` etc.
 `jabux/ui` traz os componentes que todo app repete, com props padrão e
 `className` para ajustar:
 
-```tsx
+```jabux
 import "jabux/ui": Alert, Badge, Button, Card, Input, NavLink, Stack
 
 <Card title="Conta">
@@ -366,7 +365,7 @@ sem JavaScript e sem serviço externo. No build, cada imagem raster de
 (redimensionadas com Lanczos, orientação EXIF corrigida, sem EXIF/GPS nas
 variantes); o componente monta o `srcset` sozinho:
 
-```tsx
+```jabux
 import "jabux/image": Image
 
 <Image src="/fotos/praia.jpg" alt="Praia ao entardecer" largura={1600} altura={900} />
@@ -414,7 +413,7 @@ na lista de rotas.
 
 ## Head e metadados
 
-```tsx
+```jabux
 import "jabux/head": Head
 
 <html lang="pt-BR">
@@ -442,8 +441,8 @@ caminho/URL seu — no config do projeto e/ou na prop `<Head htmx="local">`.
 em si é só Jabu e JabuX. Um
 contador completo:
 
-```tsx
-// pages/index.tsx
+```jabux
+// pages/index.jabux
 pub fn page(req: Request): Response {
     return <Layout titulo="Contador">
         <div id="contador">
@@ -473,7 +472,7 @@ Não há hooks de cliente: o estado vive no servidor e viaja na requisição.
 `jabux/state` guarda valores num cookie assinado com HMAC (legível, mas não
 adulterável) ou lê da query string:
 
-```tsx
+```jabux
 import "jabux/state": state_int, set_state, query_int
 
 pub fn page(req: Request): Response {
@@ -493,7 +492,7 @@ Sobre o estado assinado há sessão pronta: um id aleatório com prazo de
 validade, assinado com HMAC. O servidor não guarda nada — o id é a chave para
 você guardar os dados onde quiser.
 
-```tsx
+```jabux
 import "jabux/state": session_id, start_session, end_session
 
 pub fn page(req: Request): Response {
@@ -509,7 +508,7 @@ logout geral, de propósito.
 
 ## Formulários, CSRF e cookies
 
-```tsx
+```jabux
 import "jabux/forms": field, csrf_field, csrf_ok, required, email_error, first_error
 import "jabux/ui": Button, Input, Stack
 
@@ -552,8 +551,8 @@ de HTTPS). `set_cookie_max_age` define prazo e `clear_cookie` apaga.
 
 Arquivos em `pages/api/` exportam os métodos HTTP (sem `page`) e respondem JSON:
 
-```tsx
-// pages/api/tarefas.tsx
+```jabux
+// pages/api/tarefas.jabux
 import jabu/http: Request, Response
 import jabu/json
 import "jabux/api": json_ok, json_created, json_error
@@ -702,14 +701,15 @@ Os próximos passos estão no roadmap em [`docs/roadmap.md`](docs/roadmap.md).
 | CSRF sempre falha | O formulário precisa de `{raw(csrf_field(req))}` e o POST de `csrf_ok(req)`; o `JABUX_SECRET` precisa ser o mesmo entre GET e POST |
 | `str has no ...` ou erro em `http.static` | Sua Jabu é antiga: rode `jabu update` (o JabuX 0.5 pede a 1.14) |
 | `a pasta ... não está vazia` | O `new` só cria em pasta nova ou vazia |
-| `não misture pages/ com main.tsx` | Escolha um dos dois modos de rota |
+| `não misture pages/ com main.jabux` | Escolha um dos dois modos de rota |
+| `arquivo não é mais aceito: ...` | Renomeie o arquivo nomeado para `.jabux`; a sintaxe estilo React continua a mesma |
 | Porta 8080 ocupada | Defina `PORT` (ou troque o número em `serve`, nas rotas manuais) |
 | Windows bloqueia o programa | É o Controle Inteligente de Aplicativos. Veja o [README da Jabu](https://github.com/jabulang/jabu#instalação) |
 
 ## Contribuindo
 
 ```text
-src/compiler/   parser, AST e gerador (.jabux/.tsx)
+src/compiler/   parser, AST e gerador (.jabux)
 src/cli/        configuração, páginas, componentes, CSS e imagens
 src/cli.jabu    comandos new e build
 templates/site/ o projeto do jabu init jabux:site e do new

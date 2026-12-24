@@ -3,7 +3,7 @@
 //
 // CSS co-localizado é qualquer `.css` fora de public/ (servido como
 // está), build/ e jabu_modules/: `styles/globals.css`,
-// `components/Card.css` ao lado do `Card.tsx`, etc. Eles entram em ordem
+// `components/Card.css` ao lado do `Card.jabux`, etc. Eles entram em ordem
 // alfabética de caminho, com `@apply` expandido, antes das utilidades.
 
 import jabu/fs
@@ -51,7 +51,7 @@ fn coletar(root: str, relative_directory: str, public_path: str, coleta: Coleta)
             if !ignored_directory(name, relative_directory) and !nested_project {
                 resultado = coletar(root, relative_path, public_path, resultado)
             }
-        } else if name.ends_with(".jabux") or name.ends_with(".tsx") or name.ends_with(".jabu") {
+        } else if name.ends_with(".jabux") or name.ends_with(".jabu") {
             resultado.fontes.add(relative_path)
         } else if name.ends_with(".css") {
             resultado.estilos.add(relative_path)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""JabuX: transforma templates `.jabux`/`.tsx` em código Jabu comum.
+"""JabuX: transforma templates `.jabux` em código Jabu comum.
 
 O compilador gera dois formatos, dependendo de onde o template aparece:
 
@@ -11,7 +11,7 @@ O compilador gera dois formatos, dependendo de onde o template aparece:
 
 Uso pela linha de comando:
 
-    python jabux.py build examples/index.tsx
+    python jabux.py build examples/index.jabux
     python jabux.py watch examples/index.jabux
     python jabux.py serve examples/index.jabux --port 8080
 """
@@ -50,6 +50,10 @@ VOID_ELEMENTS = {
     "track",
     "wbr",
 }
+# Extensão antiga recusada no build: o arquivo é nomeado e o build para,
+# pra nenhuma página sumir em silêncio. A sintaxe continua a mesma,
+# só muda a extensão para .jabux.
+EXTENSAO_RECUSADA = ".tsx"
 MODULE_NAMES = ("jabux", "jabu_htmx")
 CHILDREN_PARAM = "children"
 RAW_CALL = re.compile(r"raw\s*\((.*)\)", re.S)
@@ -742,7 +746,7 @@ def _scan_imports(source: str) -> list[ImportRecord]:
 
 def _clean_module_path(path: str) -> str:
     path = path.replace("\\", "/").rstrip("/")
-    for suffix in (".jabu", ".jabux", ".tsx"):
+    for suffix in (".jabu", ".jabux"):
         if path.endswith(suffix):
             path = path[: -len(suffix)]
             break
@@ -818,7 +822,7 @@ def _resolve_module(path: str, base_dir: Path) -> Path | None:
     clean = _clean_module_path(path)
     if clean.startswith(("std/", "jabu/")):
         return None
-    for extension in (".tsx", ".jabux", ".jabu"):
+    for extension in (".jabux", ".jabu"):
         local = (base_dir / (clean + extension)).resolve()
         if local.is_file():
             return local
@@ -2501,7 +2505,7 @@ def collect_project_css(root: Path, config: ProjectConfig) -> str:
 
     CSS co-localizado é qualquer `.css` fora de `public/` (servido como
     está), `build/` e `jabu_modules/`: `styles/globals.css`,
-    `components/Card.css` ao lado do `Card.tsx`, etc.
+    `components/Card.css` ao lado do `Card.jabux`, etc.
     """
     root = Path(root)
     colors = parse_colors(config.colors)
@@ -2648,7 +2652,7 @@ def _project_files(root: Path) -> list[Path]:
         found += [
             Path(directory) / f
             for f in sorted(files)
-            if f.endswith((".jabu", ".jabux", ".tsx"))
+            if f.endswith((".jabu", ".jabux"))
         ]
     return found
 
@@ -2669,17 +2673,30 @@ def _entry(source: Path) -> Path:
     try:
         info = json.loads((source / "jabu.json").read_text(encoding="utf-8"))
         declared = str(info.get("main", name))
-        if declared.endswith((".jabux", ".tsx")):
+        if declared.endswith(".jabux"):
             name = declared
         else:
             name = str(Path(declared).with_suffix(".jabux"))
     except (OSError, ValueError, AttributeError):
         pass
-    if not (source / name).is_file():
-        for candidate in ("main.tsx", "main.jabux"):
-            if (source / candidate).is_file():
-                return source / candidate
     return source / name
+
+
+def _arquivos_recusados(root: Path) -> list[str]:
+    """Arquivos com a extensão antiga no projeto, relativos à raiz."""
+    found = []
+    for directory, folders, files in os.walk(root):
+        folders[:] = sorted(
+            f
+            for f in folders
+            if f not in SKIPPED_DIRS
+            and not f.startswith(".")
+            and not (Path(directory) / f / "jabu.json").is_file()
+        )
+        for name in sorted(files):
+            if name.endswith(EXTENSAO_RECUSADA):
+                found.append((Path(directory) / name).relative_to(root).as_posix())
+    return sorted(found)
 
 
 def _build_all(args: argparse.Namespace) -> tuple[bool, Path]:
@@ -2687,6 +2704,22 @@ def _build_all(args: argparse.Namespace) -> tuple[bool, Path]:
     source_path = _entry(Path(args.source))
     root = _project_root(source_path)
     output_path = Path(args.out) if args.out else _default_output(source_path, root)
+    recusados = _arquivos_recusados(root)
+    if source_path.name.endswith(EXTENSAO_RECUSADA):
+        try:
+            exibido = source_path.resolve().relative_to(root).as_posix()
+        except ValueError:
+            exibido = source_path.as_posix()
+        if exibido not in recusados:
+            recusados.append(exibido)
+    if recusados:
+        for caminho in recusados:
+            print(
+                f"jabux: arquivo não é mais aceito: {caminho} — renomeie para "
+                ".jabux (a sintaxe estilo React continua a mesma)",
+                file=sys.stderr,
+            )
+        return False, output_path
     module_path = args.module_path or _auto_module_path(output_path)
     ok = _build(source_path, output_path, module_path)
     if args.out:
@@ -2701,9 +2734,9 @@ def _build_all(args: argparse.Namespace) -> tuple[bool, Path]:
         if other.resolve() == source_path.resolve():
             continue
         target = _default_output(other, root)
-        if other.suffix in (".jabux", ".tsx"):
+        if other.suffix == ".jabux":
             ok = _build(other, target, args.module_path or _auto_module_path(target)) and ok
-        elif not other.with_suffix(".jabux").is_file() and not other.with_suffix(".tsx").is_file():
+        elif not other.with_suffix(".jabux").is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(other, target)
     return ok, output_path
@@ -2744,7 +2777,7 @@ STARTER = {
     "jabu.json": """{
   "name": "__NAME__",
   "version": "0.1.0",
-  "main": "main.tsx",
+  "main": "main.jabux",
   "scripts": {
     "dev": "jabu run jabu_modules/jabux/bin/jabux.jabu build . && jabu run build/main.jabu",
     "gerar": "jabu run jabu_modules/jabux/bin/jabux.jabu build .",
@@ -2768,7 +2801,7 @@ pub fn config(): Config {
     }
 }
 """,
-    "components/Layout.tsx": """import "jabux/head": Head
+    "components/Layout.jabux": """import "jabux/head": Head
 import "jabux/ui": Container
 
 pub fn Layout(titulo: str, children: str = ""): str {
@@ -2787,7 +2820,7 @@ pub fn Layout(titulo: str, children: str = ""): str {
     </>
 }
 """,
-    "main.tsx": """import jabu/http: Request, Response, serve, get, html, static
+    "main.jabux": """import jabu/http: Request, Response, serve, get, html, static
 import jabu/env
 import "components/Layout": Layout
 import "jabux/ui": ButtonLink
@@ -2797,7 +2830,7 @@ fn home(req: Request): Response {
     let conteudo = <Layout titulo="__NAME__">
         <p className="text-sm font-semibold uppercase tracking-widest text-brand">JabuX</p>
         <h1 className="mt-2 text-4xl font-bold tracking-tight">Olá, {nome}!</h1>
-        <p className="mt-3 text-slate-500">Componentes .tsx e Tailwind embutido, renderizados no servidor.</p>
+        <p className="mt-3 text-slate-500">Componentes .jabux e Tailwind embutido, renderizados no servidor.</p>
         <div className="mt-6">
             <ButtonLink href="/?nome=JabuX">Testar</ButtonLink>
         </div>
@@ -2935,12 +2968,12 @@ def main(argv: list[str] | None = None) -> int:
         pass
 
     parser = argparse.ArgumentParser(
-        prog="jabux", description="compilador de templates JabuX (.jabux/.tsx)"
+        prog="jabux", description="compilador de templates JabuX (.jabux)"
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     def common(sub: argparse.ArgumentParser) -> None:
-        sub.add_argument("source", type=Path, help="arquivo .jabux/.tsx ou pasta do projeto")
+        sub.add_argument("source", type=Path, help="arquivo .jabux ou pasta do projeto")
         sub.add_argument("-o", "--out", type=Path, help="arquivo .jabu de saída")
         sub.add_argument(
             "--module-path",

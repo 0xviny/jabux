@@ -12,15 +12,12 @@ pub struct PageRoute {
 }
 
 fn is_page_file(filename: str): bool {
-    return filename.ends_with(".jabux") or filename.ends_with(".tsx")
+    return filename.ends_with(".jabux")
 }
 
 fn strip_page_extension(path: str): str {
     if path.ends_with(".jabux") {
         return path.slice(0, path.length - 6)
-    }
-    if path.ends_with(".tsx") {
-        return path.slice(0, path.length - 4)
     }
     return path
 }
@@ -74,7 +71,7 @@ fn route_shape(route: str): str {
 fn route_for_file(relative: str): str ! str {
     var path = relative.replace("\\", "/")
     if !is_page_file(path) {
-        return error("página precisa usar a extensão .jabux ou .tsx: {relative}")
+        return error("página precisa usar a extensão .jabux: {relative}")
     }
     path = strip_page_extension(path)
     let parts = path.split("/")
@@ -152,7 +149,7 @@ fn collect_pages(
             if relative_directory != "" {
                 relative = relative_directory + "/" + filename
             }
-            if relative == "404.jabux" or relative == "404.tsx" {
+            if relative == "404.jabux" {
                 continue   // the page for "not found", not a route
             }
             let route = route_for_file(relative)?
@@ -237,9 +234,7 @@ pub fn generate(root: str, config: ProjectConfig): int ! str {
     var routes: [PageRoute] = []
     routes = collect_pages(pages_path, pages_directory, "", routes)?
     var not_found_module = ""
-    if fs.exists(join_path(pages_directory, "404.tsx")) {
-        not_found_module = "404"
-    } else if fs.exists(join_path(pages_directory, "404.jabux")) {
+    if fs.exists(join_path(pages_directory, "404.jabux")) {
         not_found_module = "404"
     }
     let not_found = not_found_module != ""
@@ -314,7 +309,7 @@ pub fn generate(root: str, config: ProjectConfig): int ! str {
     source = source + "    \}\n"
     source = source + "\}\n"
     if not_found {
-        // pages/404.tsx (ou .jabux) is written like any page: the 404 comes from here
+        // pages/404.jabux is written like any page: the 404 comes from here
         source = source + "\nfn jx_not_found(req: http.Request): http.Response \{\n"
         source = source + "    var resposta = JxNotFound.page(req)\n"
         source = source + "    if resposta.status == 200 \{\n"

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import shutil
 import socket
 import subprocess
@@ -549,9 +551,9 @@ class JabuIntegrationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue((app / "jabu.json").is_file())
             self.assertTrue((app / "jabux.config.jabu").is_file())
-            self.assertTrue((app / "pages" / "index.tsx").is_file())
-            self.assertTrue((app / "components" / "Layout.tsx").is_file())
-            self.assertTrue((app / "components" / "Hero.tsx").is_file())
+            self.assertTrue((app / "pages" / "index.jabux").is_file())
+            self.assertTrue((app / "components" / "Layout.jabux").is_file())
+            self.assertTrue((app / "components" / "Hero.jabux").is_file())
             self.assertTrue((app / "pages" / "404.jabux").is_file())
             self.assertTrue((app / "styles" / "globals.css").is_file())
             package = app / "jabu_modules" / "jabux"
@@ -838,7 +840,7 @@ fn f(nome: str): str {
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
-class TsxSyntaxTests(unittest.TestCase):
+class ReactSyntaxTests(unittest.TestCase):
     def test_class_name_and_html_for_become_html(self):
         generated = compile_source(
             'fn P(): str { return <label className="x" htmlFor="nome">Nome</label> }'
@@ -1181,7 +1183,7 @@ class TailwindTests(unittest.TestCase):
             (root / "components" / "Card.css").write_text(
                 ".card { color: red; }\n", encoding="utf-8"
             )
-            (root / "pages" / "index.tsx").write_text(
+            (root / "pages" / "index.jabux").write_text(
                 'pub fn page(req: Request): Response {\n'
                 '    return <main className="bg-brand p-4">oi</main>\n'
                 "}\n",
@@ -1235,8 +1237,8 @@ class TailwindTests(unittest.TestCase):
 
 
 @unittest.skipUnless(JABU, "jabu não encontrado")
-class NativeTsxProjectTests(unittest.TestCase):
-    def test_native_cli_builds_tsx_api_and_css_bundle(self):
+class NativeJabuxProjectTests(unittest.TestCase):
+    def test_native_cli_builds_jabux_api_and_css_bundle(self):
         with tempfile.TemporaryDirectory() as folder:
             app = Path(folder)
             (app / "pages" / "api").mkdir(parents=True)
@@ -1253,13 +1255,13 @@ class NativeTsxProjectTests(unittest.TestCase):
             (app / "styles" / "globals.css").write_text(
                 ".botao { @apply flex items-center gap-2; }\n", encoding="utf-8"
             )
-            (app / "components" / "Botao.tsx").write_text(
+            (app / "components" / "Botao.jabux").write_text(
                 'pub fn Botao(label: str, variant: str = "primary", disabled: bool = false): str {\n'
                 '    return <button className="rounded-lg bg-brand px-4 py-2 text-white" disabled={disabled}>{label}</button>\n'
                 "}\n",
                 encoding="utf-8",
             )
-            (app / "pages" / "index.tsx").write_text(
+            (app / "pages" / "index.jabux").write_text(
                 "import jabu/http: Request, Response\n"
                 "pub fn page(req: Request): Response {\n"
                 "    return <main className=\"p-4\">{/* oi */}"
@@ -1267,7 +1269,7 @@ class NativeTsxProjectTests(unittest.TestCase):
                 "}\n",
                 encoding="utf-8",
             )
-            (app / "pages" / "api" / "oi.tsx").write_text(
+            (app / "pages" / "api" / "oi.jabux").write_text(
                 "import jabu/http: Request, Response\n"
                 'import "jabux/api": json_ok\n'
                 "pub fn get(req: Request): Response {\n"
@@ -1311,3 +1313,56 @@ class NativeTsxProjectTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+
+class ExtensaoAntigaTests(unittest.TestCase):
+    # Arquivo com a extensão antiga não some em silêncio: os dois
+    # compiladores nomeiam o arquivo e mandam renomear para .jabux,
+    # com a mesma mensagem.
+    MENSAGEM = (
+        "jabux: arquivo não é mais aceito: pages/index.tsx — renomeie para "
+        ".jabux (a sintaxe estilo React continua a mesma)"
+    )
+
+    def _projeto(self, app: Path) -> None:
+        (app / "pages").mkdir(parents=True)
+        (app / "jabu.json").write_text(
+            '{\n  "name": "app",\n  "version": "0.1.0",\n'
+            '  "main": "build/main.jabu",\n  "dependencies": {}\n}\n',
+            encoding="utf-8",
+        )
+        (app / "pages" / "index.tsx").write_text(
+            "import jabu/http: Request, Response\n"
+            "pub fn page(req: Request): Response {\n"
+            "    return <main>oi</main>\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+    def test_python_build_recusa_e_nomeia_o_arquivo(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder)
+            self._projeto(app)
+            saida = io.StringIO()
+            with contextlib.redirect_stderr(saida):
+                codigo = main(["build", str(app)])
+            self.assertEqual(codigo, 1)
+            self.assertIn(self.MENSAGEM, saida.getvalue())
+            self.assertFalse((app / "build" / "pages" / "index.jabu").exists())
+
+    @unittest.skipUnless(JABU, "jabu não encontrado")
+    def test_native_build_recusa_e_nomeia_o_arquivo(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = Path(folder)
+            self._projeto(app)
+            result = subprocess.run(
+                [JABU, "run", str(ROOT / "bin" / "jabux.jabu"), "build", str(app)],
+                cwd=app,
+                capture_output=True,
+                text=True,
+            )
+            # limitação conhecida da Jabu 1.14: sem API de código de saída,
+            # o erro vai impresso e o processo termina com sucesso
+            self.assertIn(self.MENSAGEM, result.stdout + result.stderr)
+            self.assertIn("build terminou com erros", result.stdout + result.stderr)
+            self.assertFalse((app / "build" / "pages" / "index.jabu").exists())

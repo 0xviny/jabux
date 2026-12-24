@@ -737,8 +737,6 @@ pub fn clean_module_path(path: str): str {
         clean = clean.slice(0, clean.length - 5)
     } else if clean.ends_with(".jabux") {
         clean = clean.slice(0, clean.length - 6)
-    } else if clean.ends_with(".tsx") {
-        clean = clean.slice(0, clean.length - 4)
     }
     return clean
 }

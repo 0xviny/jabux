@@ -3,7 +3,7 @@
 ## 0.5.0
 
 O JabuX vira um framework estilo React/Next sobre SSR + HTMX: a experiência
-de desenvolvimento do React (componentes `.tsx`, Tailwind, UI pronta, Head,
+de desenvolvimento do React (componentes `.jabux`, Tailwind, UI pronta, Head,
 estado, formulários protegidos, API JSON), sem React rodando no navegador —
 a Jabu compila para nativo e o HTML sai pronto do servidor. Retrocompatível
 com a 0.4.0: projetos existentes continuam compilando. Pede a Jabu 1.14 ou
@@ -11,9 +11,8 @@ mais nova (image, middleware HTTP, testes nativos, `match`, closures e tipos
 literais). Nada de JavaScript no pacote: só Jabu e JabuX.
 
 ### Novo
-- Arquivos `.tsx` de primeira classe em `pages/`, `components/`, imports e
-  build, convivendo com `.jabux` no mesmo projeto.
-- Sintaxe React nos templates: `className` → `class`, `htmlFor` → `for`,
+- Sintaxe estilo React em arquivos `.jabux` (`pages/`, `components/`,
+  imports e build) — só `.jabux`, sem extensão de outra linguagem: `className` → `class`, `htmlFor` → `for`,
   `key=` aceito e não renderizado, prop booleana curta (`<Button disabled />`),
   comentário JSX `{/* ... */}`, atributo booleano condicional
   (`disabled={expr}` só entra se for verdade) e props com valor padrão
@@ -47,10 +46,10 @@ literais). Nada de JavaScript no pacote: só Jabu e JabuX.
 - `cx([...])` no núcleo, para juntar classes ignorando as vazias.
 - `jabux/tailwind` público: `generate_css`, `utility_css`,
   `extract_classes`, `expand_apply` e `preflight`.
-- Template novo refeito: `Layout.tsx` + `Hero.tsx`, `pages/index.tsx`,
+- Template novo refeito: `Layout.jabux` + `Hero.jabux`, `pages/index.jabux`,
   contato com CSRF e validação, `styles/globals.css` com `@apply`, cores da
   marca no config e `.env.example`.
-- Exemplo novo em `examples/tarefas/`: `.tsx` + Tailwind + UI + estado +
+- Exemplo novo em `examples/tarefas/`: `.jabux` + Tailwind + UI + estado +
   CSRF + API JSON.
 - `jabux/image`: componente `<Image>` estilo `next/image` sobre o
   `jabu/image` — variantes responsivas geradas no build em

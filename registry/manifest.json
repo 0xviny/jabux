@@ -1,6 +1,6 @@
 {
   "name": "jabux",
-  "description": "Framework web em Jabu estilo React/Next, sem JavaScript no pacote: componentes .tsx, Tailwind embutido sem Node, CSS co-localizado, UI pronta, Head, imagens otimizadas, middleware com limite e CORS, estado e sessões no servidor, CSRF e API JSON, renderizado no servidor com HTMX",
+  "description": "Framework web em Jabu estilo React/Next, sem JavaScript no pacote: componentes .jabux, Tailwind embutido sem Node, CSS co-localizado, UI pronta, Head, imagens otimizadas, middleware com limite e CORS, estado e sessões no servidor, CSRF e API JSON, renderizado no servidor com HTMX",
   "authors": [
     {
       "name": "0xviny",
@@ -13,7 +13,6 @@
     "web",
     "html",
     "jsx",
-    "tsx",
     "componentes",
     "css",
     "tailwind",
